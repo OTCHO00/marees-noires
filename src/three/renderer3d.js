@@ -10,6 +10,7 @@ import { createWater } from './water.js';
 import { createFog } from './fog.js';
 import * as B from './buildings.js';
 import * as U from './units.js';
+import { attackFx } from './attacks.js';
 
 const STEP_MS = 170;
 const LIGHT_POOL = 14; // nombre fixe de lumières : évite de recompiler les shaders
@@ -65,7 +66,11 @@ export class Renderer3D {
     this.anims = new Map();
     this.shakes = new Map();
     this.ghosts = [];
-    this.projectiles = [];
+    this.fx = []; // effets d'attaque en cours (voir attacks.js)
+    this.poses = new Map(); // id d'unité -> élan d'attaque
+    this.plateHold = new Map(); // id d'unité -> PV affichés figés jusqu'à l'impact
+    this.deathAt = new Map(); // id d'unité -> instant où elle tombe
+    this.impactAt = 0; // instant où le dernier coup porte
     this.floats = [];
     this.exploredSize = -1;
     this.dirty = { tiles: true, cities: true, borders: true, fog: true };
@@ -117,7 +122,7 @@ export class Renderer3D {
   busy() {
     const now = performance.now();
     for (const a of this.anims.values()) if (now - a.start < (a.path.length - 1) * STEP_MS) return true;
-    return this.projectiles.length > 0;
+    return this.fx.length > 0 || this.poses.size > 0 || now < this.impactAt;
   }
 
   // ---------- Caméra ----------
@@ -308,7 +313,15 @@ export class Renderer3D {
     const color = spent ? M.mix(f.color, '#0B1416', 0.6) : f.color;
     const model = u.vessel ? U.vessel(u.vessel, color, u.id) : U.unit(u.type, color, u.id);
     model.position.set(0, 0, 0);
-    return this.adopt(M.bake(model), { dim: spent ? 0.2 : 1 });
+    const group = this.adopt(M.bake(model), { dim: spent ? 0.2 : 1 });
+    group.rotation.order = 'YXZ'; // la bascule d'attaque suit l'orientation de l'unité
+    return group;
+  }
+
+  // Point où l'unité se tient : sur une cité, devant les bâtiments, côté caméra.
+  spotOf(u, pt = u) {
+    const onCity = !u.vessel && this.game.tile(pt.x, pt.y)?.city != null;
+    return { x: pt.x + (onCity ? 0.27 : 0), y: pt.y + (onCity ? 0.27 : 0) };
   }
 
   syncUnits(now, t) {
@@ -330,15 +343,13 @@ export class Renderer3D {
       }
       // Position (animée le long du chemin). Sur une cité, l'unité se tient
       // devant les bâtiments, côté caméra.
-      const spot = (pt) => {
-        const onCity = !u.vessel && this.game.tile(pt.x, pt.y)?.city != null;
-        return { x: pt.x + (onCity ? 0.27 : 0), y: pt.y + (onCity ? 0.27 : 0) };
-      };
+      const spot = (pt) => this.spotOf(u, pt);
       let { x: gx, y: gy } = spot(u);
       let hop = 0;
       const anim = this.anims.get(u.id);
       if (anim) {
-        const p = (now - anim.start) / STEP_MS;
+        // Un déplacement peut attendre son tour (avancer sur la case d'un ennemi abattu).
+        const p = Math.max(0, (now - anim.start) / STEP_MS);
         if (p >= anim.path.length - 1) {
           this.anims.delete(u.id);
         } else {
@@ -361,11 +372,22 @@ export class Renderer3D {
       if (shake) {
         const k = (now - shake) / 320;
         if (k > 1) this.shakes.delete(u.id);
-        else sx = Math.sin(k * 30) * 0.05 * (1 - k);
+        else if (k >= 0) sx = Math.sin(k * 30) * 0.05 * (1 - k);
       }
-      g.position.set(gx + sx, y, gy - sx);
+      // Élan d'attaque : avancée vers la cible, saut, écrasement, bascule.
+      let pose = {};
+      const attack = this.poses.get(u.id);
+      if (attack) {
+        const k = (now - attack.start) / attack.dur;
+        if (k >= 1) this.poses.delete(u.id);
+        else if (k >= 0) pose = attack.fn(k);
+      }
+      const fwd = pose.fwd ?? 0;
+      g.position.set(gx + sx + (attack ? attack.dir.x * fwd : 0), y + (pose.up ?? 0), gy - sx + (attack ? attack.dir.z * fwd : 0));
       g.rotation.y = rec.facing;
+      g.rotation.x = (pose.tilt ?? 0) + (pose.roll ?? 0);
       g.rotation.z = u.vessel ? Math.sin(t * 1.1 + u.id) * 0.04 : 0;
+      g.scale.set(pose.sxz ?? 1, pose.sy ?? 1, pose.sxz ?? 1);
       U.animateParts(g, t, !!anim);
       const vis = this.visible(u.x, u.y);
       g.visible = vis;
@@ -373,7 +395,7 @@ export class Renderer3D {
       const maxHp = this.game.stats(u).maxHp;
       const f = this.game.faction(u.owner);
       const plateKey = `${u.hp}|${key}`;
-      if (rec.plateKey !== plateKey) {
+      if (rec.plateKey !== plateKey && !(this.plateHold.get(u.id) > now)) {
         rec.plate.textContent = u.hp;
         rec.plate.style.setProperty('--c', f.color);
         rec.plate.classList.toggle('low', u.hp / maxHp <= 0.35);
@@ -384,7 +406,8 @@ export class Renderer3D {
     }
     for (const [id, rec] of this.unitObjs) {
       if (alive.has(id)) continue;
-      if (rec.group) this.ghosts.push({ group: rec.group, start: now });
+      if (rec.group) this.ghosts.push({ group: rec.group, start: this.deathAt.get(id) ?? now });
+      this.deathAt.delete(id);
       rec.plate.remove();
       this.unitObjs.delete(id);
     }
@@ -468,12 +491,18 @@ export class Renderer3D {
   onEvent(e) {
     const now = performance.now();
     if (e.type === 'move') {
-      this.anims.set(e.unit.id, { path: e.path, start: now });
+      // Après un coup fatal, l'attaquant n'avance qu'une fois le coup porté.
+      this.anims.set(e.unit.id, { path: e.path, start: Math.max(now, this.impactAt + 60) });
     } else if (e.type === 'attack' || e.type === 'retaliate') {
       const { attacker: a, defender: d } = e;
-      if (e.ranged || this.game.stats(a).range > 1) this.shoot(a, d);
-      this.shakes.set(d.id, now);
-      this.addFloat(d.x, d.y, `−${e.damage}`, '#e58c7a', e.ranged ? 360 : 0);
+      // La riposte attend que le premier coup ait porté.
+      const begin = e.type === 'retaliate' ? Math.max(now, this.impactAt + 140) : now;
+      this.impactAt = begin + this.playAttack(a, d, begin);
+      this.shakes.set(d.id, this.impactAt);
+      this.plateHold.set(d.id, this.impactAt);
+      this.addFloat(d.x, d.y, `−${e.damage}`, '#e58c7a', this.impactAt - now);
+    } else if (e.type === 'death') {
+      this.deathAt.set(e.unit.id, Math.max(now, this.impactAt));
     } else if (e.type === 'heal') {
       this.addFloat(e.unit.x, e.unit.y, `+${e.amount}`, '#8fc9a0');
     } else if (e.type === 'harvest') {
@@ -498,16 +527,46 @@ export class Renderer3D {
     }
   }
 
-  shoot(a, d) {
-    const color = this.game.faction(a.owner).color;
-    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 6), M.glowMat(color, 6));
-    const emitter = { local: new THREE.Vector3(), color: new THREE.Color(color), intensity: 2.5, distance: 2.5, obj: ball, seed: 0 };
-    ball.userData.emitters = [emitter];
-    this.emitters.add(emitter);
-    this.scene.add(ball);
-    const from = new THREE.Vector3(a.x, this.groundTop(this.game.tile(a.x, a.y)) + 0.35, a.y);
-    const to = new THREE.Vector3(d.x, this.groundTop(this.game.tile(d.x, d.y)) + 0.25, d.y);
-    this.projectiles.push({ ball, emitter, from, to, start: performance.now(), dur: 420 });
+  // Joue l'attaque propre à la troupe et renvoie le délai avant l'impact.
+  playAttack(a, d, begin) {
+    const at = (u) => {
+      const p = this.spotOf(u);
+      const tile = this.game.tile(u.x, u.y);
+      const y = u.vessel || tile.terrain !== 'land' ? M.WATER_LEVEL : this.groundTop(tile);
+      return new THREE.Vector3(p.x, y, p.y);
+    };
+    const from = at(a);
+    const to = at(d);
+    const atk = attackFx(a.vessel ?? a.type, { from, to, color: this.game.faction(a.owner).color });
+    if (!this.visible(a.x, a.y) && !this.visible(d.x, d.y)) return atk.impact;
+    const dir = to.clone().sub(from).setY(0).normalize();
+    // L'attaquant se tourne vers sa cible (les navires avancent vers +x).
+    const rec = this.unitObjs.get(a.id);
+    if (rec) rec.facing = a.vessel ? Math.atan2(-dir.z, dir.x) : Math.atan2(dir.x, dir.z);
+    this.poses.set(a.id, { start: begin, dur: atk.pose.dur, fn: atk.pose.fn, dir });
+    for (const f of atk.fx) {
+      f.start += begin;
+      f.obj.visible = false;
+      this.scene.add(f.obj);
+      if (f.light?.intensity > 0) {
+        f.emitter = {
+          local: new THREE.Vector3(), color: new THREE.Color(f.light.color), intensity: 0,
+          base: f.light.intensity, distance: f.light.distance, obj: f.obj, seed: 0,
+        };
+        this.emitters.add(f.emitter);
+      }
+      this.fx.push(f);
+    }
+    return atk.impact;
+  }
+
+  dropFx(f) {
+    if (f.emitter) this.emitters.delete(f.emitter);
+    f.obj.removeFromParent();
+    f.obj.traverse((o) => {
+      o.geometry?.dispose();
+      if (o.material?.userData.fx) o.material.dispose();
+    });
   }
 
   addFloat(x, y, text, color, delay = 0) {
@@ -563,9 +622,10 @@ export class Renderer3D {
     this.syncUnits(now, t);
     this.syncHighlights();
 
-    // Unités disparues : elles s'enfoncent et s'effacent.
+    // Unités disparues : elles s'enfoncent et s'effacent (une fois le coup porté).
     this.ghosts = this.ghosts.filter((g) => {
       const k = (now - g.start) / 700;
+      if (k < 0) return true;
       if (k >= 1) {
         this.drop(g.group);
         return false;
@@ -574,16 +634,17 @@ export class Renderer3D {
       g.group.scale.setScalar(1 - k * 0.6);
       return true;
     });
-    // Projectiles en cloche.
-    this.projectiles = this.projectiles.filter((p) => {
-      const k = (now - p.start) / p.dur;
+    // Effets d'attaque.
+    this.fx = this.fx.filter((f) => {
+      const k = (now - f.start) / f.dur;
+      if (k < 0) return true;
       if (k >= 1) {
-        this.emitters.delete(p.emitter);
-        M.disposeGroup(p.ball);
+        this.dropFx(f);
         return false;
       }
-      p.ball.position.lerpVectors(p.from, p.to, k);
-      p.ball.position.y += Math.sin(k * Math.PI) * 0.6;
+      f.obj.visible = true;
+      f.update(k);
+      if (f.emitter) f.emitter.intensity = f.emitter.base * (f.level ?? 1);
       return true;
     });
     this.fog.userData.update(t, dt);

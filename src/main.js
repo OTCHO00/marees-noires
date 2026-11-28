@@ -9,6 +9,7 @@ import { Renderer3D } from './three/renderer3d.js';
 import { Hud } from './ui/hud.js';
 import { sigil } from './ui/sigil.js';
 import { createMenuScene } from './three/menuScene.js';
+import { buildArena, ARENA_HINT } from './arena.js';
 
 const $ = (sel) => document.querySelector(sel);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -72,7 +73,10 @@ picker(
 // Le menu : une scène 3D vivante, puis le choix de l'expédition.
 // Mer « abysse » dans le menu, « aplats » en partie. La page d'essai
 // (eau.html) peut imposer un autre style : ?eau=huile, etc.
-const WATER = new URLSearchParams(location.search).get('eau') ?? undefined;
+const params = new URLSearchParams(location.search);
+const WATER = params.get('eau') ?? undefined;
+// Arène de test des attaques (?arene) : la partie démarre aussitôt.
+const ARENA = params.has('arene');
 const menu = createMenuScene($('#menuScene'), { water: WATER ?? 'abysse' });
 // Trois vues dans la même colonne ; la navigation latérale suit la vue
 // active, et son point glisse vers l'entrée survolée.
@@ -125,6 +129,11 @@ $('#startBtn').onclick = () => {
   startGame();
 };
 $('#restartBtn').onclick = () => location.reload();
+if (ARENA) {
+  setup.size = 22;
+  $('#sandbox').checked = true;
+  $('#startBtn').click();
+}
 
 // ---------- Partie ----------
 
@@ -133,14 +142,15 @@ function startGame() {
   const players = [{ faction: setup.faction, human: true }, ...others.map((f) => ({ faction: f.id }))];
   const game = new Game({ size: setup.size, players, sandbox: $('#sandbox').checked, reveal: $('#reveal').checked });
   const me = setup.faction;
+  const focus = ARENA ? buildArena(game, me) : null;
   const renderer = new Renderer3D($('#board'), game, me, { water: WATER });
   const hud = new Hud(game, renderer, me);
   window.marees = { game, renderer, hud }; // pratique pour déboguer dans la console
 
   const capital = game.citiesOf(me)[0];
-  renderer.centerOn(capital.x, capital.y, true);
-  renderer.setZoom(window.innerWidth < 720 ? 4.2 : 3.6);
-  hud.toast('Ta lanterne est allumée. Explore la brume et rallume les sanctuaires.');
+  renderer.centerOn(focus?.x ?? capital.x, focus?.y ?? capital.y, true);
+  renderer.setZoom(focus ? 6 : window.innerWidth < 720 ? 4.2 : 3.6);
+  hud.toast(focus ? ARENA_HINT : 'Ta lanterne est allumée. Explore la brume et rallume les sanctuaires.');
 
   game.on((e) => {
     if (e.type === 'gameover') setTimeout(() => showEnd(game, me), 900);

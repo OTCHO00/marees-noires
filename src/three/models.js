@@ -84,6 +84,7 @@ export const C = {
   sail: '#56645f',
   iron: '#2b2f31',
   robe: '#0d1110',
+  grass: '#3d4f42',
 };
 
 // ---------- Terrain ----------
@@ -134,7 +135,7 @@ export function landBlock(seed, { sink = 0 } = {}) {
   }
   for (let i = 0; i < 4; i++) {
     const tuft = new THREE.ConeGeometry(0.015, 0.07 + r() * 0.05, 3);
-    g.add(mesh(tuft, mat('#3d4f42'), (r() - 0.5) * 0.8, LAND_TOP + 0.03, (r() - 0.5) * 0.8));
+    g.add(mesh(tuft, mat(C.grass), (r() - 0.5) * 0.8, LAND_TOP + 0.03, (r() - 0.5) * 0.8));
   }
   if (sink) g.position.y = -0.14 * sink;
   return g;
@@ -404,6 +405,116 @@ export function epave(seed) {
   const l = lantern('#E8A33D', 0.9);
   l.position.set(-0.22, LAND_TOP + 0.05, -0.1);
   g.add(l);
+  return g;
+}
+
+// Affleurement de basalte : un bouquet d'orgues courtes, fraîchement
+// débitées, et des éclats au pied.
+export function basalte(seed) {
+  const r = rng(seed);
+  const g = new THREE.Group();
+  for (const [x, z, h] of [[-0.05, 0.02, 0.2], [0.07, -0.02, 0.15], [0.0, -0.1, 0.26], [0.12, 0.1, 0.1], [-0.12, -0.08, 0.13]]) {
+    const hh = h * (0.85 + r() * 0.3);
+    const col = mesh(jitter(new THREE.CylinderGeometry(0.05, 0.055, hh, 6), 0.008, seed + x * 9), mat(r() > 0.5 ? C.basaltLedge : C.basalt), x, LAND_TOP + hh / 2 - 0.01, z);
+    col.rotation.y = r();
+    g.add(col);
+  }
+  for (let i = 0; i < 6; i++) {
+    const sz = 0.015 + r() * 0.02;
+    g.add(mesh(jitter(new THREE.BoxGeometry(sz * 2, sz, sz * 1.4), sz * 0.3, seed + i), mat(C.basaltDark), (r() - 0.5) * 0.5, LAND_TOP + sz / 2, 0.1 + r() * 0.2));
+  }
+  // Un pic planté dans la pierre.
+  const handle = mesh(new THREE.CylinderGeometry(0.007, 0.007, 0.18, 4), mat(C.wood), 0.18, LAND_TOP + 0.08, 0.02);
+  handle.rotation.z = 0.5;
+  g.add(handle);
+  g.add(mesh(new THREE.BoxGeometry(0.09, 0.014, 0.014), mat(C.iron), 0.22, LAND_TOP + 0.16, 0.02));
+  return g;
+}
+
+// Jardin de goémon : des sillons d'algues sombres entre des piquets. Une
+// fois récolté (`spent`), il ne reste que les sillons nus.
+export function ferme(seed, { spent = false } = {}) {
+  const r = rng(seed);
+  const g = new THREE.Group();
+  for (let row = 0; row < 4; row++) {
+    const z = -0.27 + row * 0.18;
+    g.add(mesh(jitter(new THREE.BoxGeometry(0.64, 0.03, 0.08, 4, 1, 1), 0.008, seed + row), mat('#2a2a20'), 0, LAND_TOP + 0.012, z));
+    if (spent) continue;
+    for (let i = 0; i < 6; i++) {
+      const x = -0.26 + i * 0.105 + (r() - 0.5) * 0.03;
+      const h = 0.08 + r() * 0.07;
+      g.add(tube([[x, LAND_TOP + 0.02, z], [x + (r() - 0.5) * 0.03, LAND_TOP + h * 0.6, z + 0.01], [x + (r() - 0.5) * 0.06, LAND_TOP + h, z - 0.01]], 0.011, r() > 0.4 ? '#4f6e45' : '#6e6a3a', 5));
+    }
+  }
+  // Piquets et cordelette.
+  for (const x of [-0.33, 0.33]) g.add(mesh(new THREE.CylinderGeometry(0.008, 0.01, 0.16, 4), mat(C.woodDark), x, LAND_TOP + 0.08, 0.32));
+  g.add(tube([[-0.33, LAND_TOP + 0.14, 0.32], [0, LAND_TOP + 0.11, 0.32], [0.33, LAND_TOP + 0.14, 0.32]], 0.003, '#8a7a5a', 6));
+  return g;
+}
+
+// Mine de jais : un boisage creusé dans la falaise, des rails, un wagonnet
+// et des éclats noirs qui luisent. Épuisée (`spent`), plus rien ne luit.
+export function mine(seed, { spent = false } = {}) {
+  const r = rng(seed);
+  const g = new THREE.Group();
+  const front = 0.2;
+  // Boisage de l'entrée.
+  for (const sx of [-1, 1]) g.add(mesh(new THREE.BoxGeometry(0.03, 0.2, 0.03), mat(C.woodDark), sx * 0.08, LAND_TOP + 0.1, front));
+  g.add(mesh(new THREE.BoxGeometry(0.22, 0.03, 0.04), mat(C.woodDark), 0, LAND_TOP + 0.21, front));
+  g.add(mesh(new THREE.BoxGeometry(0.13, 0.17, 0.02), mat('#020404'), 0, LAND_TOP + 0.09, front - 0.015));
+  // Rails et wagonnet.
+  for (const sx of [-1, 1]) g.add(mesh(new THREE.BoxGeometry(0.008, 0.008, 0.3), mat(C.iron), sx * 0.04, LAND_TOP + 0.005, front + 0.15));
+  const cart = new THREE.Group();
+  cart.add(mesh(new THREE.BoxGeometry(0.11, 0.06, 0.08), mat('#3a3330'), 0, 0.04, 0));
+  if (!spent) {
+    for (let i = 0; i < 4; i++) {
+      cart.add(mesh(new THREE.OctahedronGeometry(0.022, 0), mat('#0a0a0d', { roughness: 0.25, metalness: 0.4 }), (r() - 0.5) * 0.07, 0.08, (r() - 0.5) * 0.05));
+    }
+  }
+  cart.position.set(0.02, LAND_TOP, front + 0.2);
+  cart.rotation.y = 0.2;
+  g.add(cart);
+  // Cristaux de jais au flanc, avec une lueur froide.
+  if (!spent) {
+    for (let i = 0; i < 5; i++) {
+      const c = mesh(new THREE.OctahedronGeometry(0.025 + r() * 0.02, 0), mat('#08080c', { roughness: 0.2, metalness: 0.5 }), -0.2 + r() * 0.4, LAND_TOP + 0.05 + r() * 0.2, front - 0.04);
+      c.rotation.set(r(), r(), r());
+      g.add(c);
+    }
+    g.add(mesh(new THREE.SphereGeometry(0.012, 5, 4), glowMat('#9fc3c9', 3), 0, LAND_TOP + 0.12, front + 0.01));
+  }
+  return g;
+}
+
+// Banc aveugle : des poissons pâles qui tournent juste sous la surface, et
+// quelques bulles. Les poissons tournent lentement (partie animée).
+export function banc(seed) {
+  const r = rng(seed);
+  const g = new THREE.Group();
+  const school = new THREE.Group();
+  school.userData.anim = { kind: 'spin', speed: 0.5 };
+  school.position.y = WATER_LEVEL - 0.02;
+  for (let i = 0; i < 9; i++) {
+    const a = (i / 9) * Math.PI * 2 + r() * 0.3;
+    const rad = 0.12 + r() * 0.14;
+    const fish = new THREE.Group();
+    const body = new THREE.SphereGeometry(0.03, 6, 4);
+    body.scale(1.9, 0.6, 0.7);
+    fish.add(mesh(body, mat('#cfd8d2', { emissive: '#9fc3c9', emissiveIntensity: 0.6 })));
+    const tail = new THREE.ConeGeometry(0.018, 0.035, 3);
+    tail.rotateZ(Math.PI / 2);
+    fish.add(mesh(tail, mat('#cfd8d2'), -0.06, 0, 0));
+    fish.position.set(Math.cos(a) * rad, (r() - 0.5) * 0.02, Math.sin(a) * rad);
+    fish.rotation.y = -a;
+    school.add(fish);
+  }
+  g.add(school);
+  for (let i = 0; i < 4; i++) {
+    g.add(mesh(new THREE.SphereGeometry(0.008 + r() * 0.01, 5, 4), glowMat('#e7f2ee', 1.5), (r() - 0.5) * 0.3, WATER_LEVEL + 0.01, (r() - 0.5) * 0.3));
+  }
+  const light = new THREE.PointLight('#9fc3c9', 0.5, 1.1, 2);
+  light.position.set(0, 0.25, 0);
+  g.add(light);
   return g;
 }
 

@@ -13,6 +13,7 @@ import * as M from './models.js';
 import * as B from './buildings.js';
 import * as U from './units.js';
 import { tileModel } from './renderer3d.js';
+import { withSkin } from './skins.js';
 
 // Vue de trois quarts, un peu plus basse que la caméra du plateau.
 const VIEW_DIR = new THREE.Vector3(0.75, 0.62, 1.25).normalize();
@@ -30,20 +31,21 @@ export function subjectKey(s) {
 const ROCK_FLOOR = M.LAND_TOP - 0.12;
 
 function build(s) {
-  if (s.kind === 'unit') return U.unit(s.type, s.color, s.seed ?? 3);
+  const skinned = (kind, make) => withSkin(s.skin, kind, make, { color: s.color, seed: s.seed ?? 3, type: s.type });
+  if (s.kind === 'unit') return skinned('unit', () => U.unit(s.type, s.color, s.seed ?? 3));
   if (s.kind === 'vessel') {
     const g = new THREE.Group();
-    const v = U.vessel(s.type, s.color, s.seed ?? 3);
+    const v = skinned('vessel', () => U.vessel(s.type, s.color, s.seed ?? 3));
     v.rotation.y = -0.5; // la proue vers le spectateur
     g.add(v, waterSlab(1.3));
     return focus(g, v);
   }
-  if (s.kind === 'city' || s.kind === 'sanctuary') {
+  if (s.kind === 'city' || s.kind === 'sanctuary' || s.kind === 'fanal') {
     const g = new THREE.Group();
     g.add(M.landBlock(s.seed ?? 5));
-    g.add(s.kind === 'city'
-      ? B.city({ level: s.level, capital: s.capital, color: s.color, light: s.light, seed: s.seed ?? 5 })
-      : M.sanctuary());
+    if (s.kind === 'city') g.add(skinned('city', () => B.city({ level: s.level, capital: s.capital, color: s.color, light: s.light, seed: s.seed ?? 5 })));
+    else if (s.kind === 'fanal') g.add(skinned('fanal', () => B.fanal({ color: s.color ?? '#56645f', light: s.light ?? '#3a4643', seed: s.seed ?? 5 })));
+    else g.add(M.sanctuary());
     g.userData.floor = ROCK_FLOOR;
     return g;
   }
@@ -54,7 +56,7 @@ function build(s) {
       g.userData.floor = ROCK_FLOOR;
       return g;
     }
-    // En mer, on cadre la ressource plutôt que l'eau autour.
+    // En mer, on cadre la ressource ou le port plutôt que l'eau autour.
     const res = g.children[0];
     g.add(waterSlab(1));
     return focus(g, res);

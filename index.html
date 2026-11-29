@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>Marées noires</title>
-    <meta name="description" content="Jeu de stratégie au tour par tour : des cultes rivaux se disputent un archipel qui s'enfonce dans la mer." />
+    <meta name="description" content="Jeu de stratégie au tour par tour : trois cultes rivaux se disputent un archipel où dort le Kraken." />
     <meta name="theme-color" content="#0B1416" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   </head>
@@ -23,7 +23,7 @@
 
       <div class="corner tr card">
         <p class="stat-line"><span>Tour</span><b id="turn">1</b><span>/ 30</span></p>
-        <div id="tideChip" class="tide-line" title="À partir du tour 6, puis tous les 3 tours, des côtes commencent à sombrer">
+        <div id="tideChip" class="tide-line" title="Au tour 5, puis tous les 4 tours, le Kraken frappe une baie annoncée par des remous">
           <span id="tide"></span>
           <svg viewBox="0 0 220 34" width="220" height="34" preserveAspectRatio="none" aria-hidden="true">
             <defs>
@@ -97,18 +97,18 @@
           <button data-go="rules">Comment jouer</button>
         </nav>
         <div class="mn-note">
-          <p class="mn-note-big">La mer monte au tour 6</p>
-          <p class="mn-note-small">puis tous les trois tours</p>
-          <p class="mn-version">Version 0.4</p>
+          <p class="mn-note-big">Le Kraken frappe au tour 5</p>
+          <p class="mn-note-small">puis tous les quatre tours</p>
+          <p class="mn-version">Version 0.5</p>
         </div>
       </aside>
 
-      <p class="mn-motto" aria-hidden="true">L'archipel s'enfonce</p>
+      <p class="mn-motto" aria-hidden="true">Quelque chose dort dessous</p>
 
       <main class="mn-stage">
         <div id="menuMain" class="mn-view mn-home">
           <h1 class="mn-title">Marées<br />noires</h1>
-          <p class="mn-lede">Quatre cultes se disputent un archipel que la mer engloutit tour après tour. Seuls leurs feux percent encore la brume.</p>
+          <p class="mn-lede">Trois cultes se disputent un archipel où dort le Kraken. Seuls leurs phares percent encore la brume.</p>
           <div class="mn-actions">
             <button id="menuNew" class="mn-btn primary">Nouvelle partie <svg class="mn-arrow" viewBox="0 0 26 12" width="26" height="12" aria-hidden="true"><path d="M0 6h24M19 1l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.2" /></svg></button>
             <button id="menuSandbox" class="mn-btn ghost">Bac à sable <svg class="mn-arrow" viewBox="0 0 26 12" width="26" height="12" aria-hidden="true"><path d="M0 6h24M19 1l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.2" /></svg></button>
@@ -149,10 +149,10 @@
           <dl class="mn-rules">
             <dt>Explorer</dt><dd>La brume ne se lève qu'autour de tes fidèles et de tes cités.</dd>
             <dt>Sanctuaires</dt><dd>Reste un tour sur un sanctuaire, puis allumes-y le feu de ton culte.</dd>
-            <dt>Récoltes</dt><dd>Nacre, épaves et reliques font grandir les cités de ton territoire.</dd>
-            <dt>Fidèles</dt><dd>Appelle des fidèles dans tes cités et apprends les savoirs interdits.</dd>
-            <dt>Marée</dt><dd>Tous les trois tours à partir du tour 6, des côtes s'enfoncent puis disparaissent.</dd>
-            <dt>Navigation</dt><dd>Ce savoir permet à tes fidèles de prendre la mer en barque depuis une cité.</dd>
+            <dt>Récoltes</dt><dd>Une troupe qui commence son tour sur du basalte, un jardin, une mine ou un banc de poissons peut le récolter : ton phare gagne de la lumière et grandit.</dd>
+            <dt>Fidèles</dt><dd>Appelle des fidèles dans tes phares et apprends les savoirs interdits.</dd>
+            <dt>Kraken</dt><dd>Au tour 5, puis tous les 4 tours, des remous annoncent une baie. Au tour suivant, le Kraken y frappe et laisse des tentacules.</dd>
+            <dt>Mer</dt><dd>Bâtis un port pour prendre la mer ; au port, la barque devient navire noir, puis nef abyssale.</dd>
             <dt>Victoire</dt><dd>Éteins tous les autres cultes, réveille le Dormeur, ou finis en tête au tour 30.</dd>
           </dl>
           <p class="mn-keys"><span><kbd>Glisser</kbd> déplacer</span><span><kbd>Molette</kbd> zoom</span><span><kbd>Entrée</kbd> fin du tour</span><span><kbd>T</kbd> savoirs</span><span><kbd>Tab</kbd> unité suivante</span><span><kbd>Échap</kbd> désélectionner</span></p>

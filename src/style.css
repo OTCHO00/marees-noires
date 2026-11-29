@@ -428,6 +428,16 @@ b {
   opacity: 0.4;
 }
 
+/* Les cultes jamais croisés restent anonymes. */
+.reg-unknown {
+  margin: 0;
+  padding: 10px 0 2px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  font-style: italic;
+  color: var(--muted);
+}
+
 .reg-top {
   display: flex;
   justify-content: space-between;

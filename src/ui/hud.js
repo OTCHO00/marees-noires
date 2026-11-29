@@ -1,5 +1,5 @@
 // Interface : sélection, panneau contextuel, savoirs interdits, messages.
-import { UNITS, TECHS, RESOURCES, VESSELS, BRANCHES, RULES } from '../core/data.js';
+import { UNITS, MONSTERS, TECHS, RESOURCES, VESSELS, BUILDINGS, BRANCHES, RULES } from '../core/data.js';
 import { TECH_ICONS } from './techIcons.js';
 import { sigil, oil } from './sigil.js';
 import { portrait, warm, Vitrine } from '../three/portraits.js';
@@ -14,7 +14,7 @@ const TERRAIN_NAMES = {
   shallow: ['Hauts-fonds', 'Récifs noirs et eaux peu profondes.'],
   land: ['Basalte', 'Une roche froide, battue par la marée.'],
   mangrove: ['Mangrove morte', 'Ses racines arrêtent la marche mais protègent ceux qui s’y cachent.'],
-  falaise: ['Falaise', 'Défense accrue et vue dégagée sur la brume.'],
+  falaise: ['Falaise', 'Défense accrue et vue dégagée sur la brume. Il faut les Cordées pour l’escalader.'],
 };
 
 export class Hud {
@@ -152,11 +152,11 @@ export class Hud {
     $('#stars').textContent = g.isFree(f) ? '∞' : f.stars;
     $('#income').textContent = `+${g.income(this.me)} / tour`;
     $('#turn').textContent = g.turn;
-    const n = g.tidesIn();
-    $('#tide').innerHTML = n <= 0 ? 'La marée <b>monte</b>' : `Marée dans <b>${n} tour${n > 1 ? 's' : ''}</b>`;
+    // Jauge du Kraken : elle se remplit à mesure que son réveil approche.
+    const n = g.krakenIn();
+    $('#tide').innerHTML = n <= 1 ? 'Le Kraken <b>remue</b>' : `Kraken dans <b>${n} tours</b>`;
     $('#tideChip').classList.toggle('soon', n <= 1);
-    // La jauge se remplit à mesure que la prochaine marée approche.
-    const period = g.turn < RULES.firstTide ? RULES.firstTide - 1 : RULES.tideEvery;
+    const period = g.turn < RULES.kraken.first ? RULES.kraken.first - 1 : RULES.kraken.every;
     const fill = Math.max(0.04, Math.min(1, 1 - Math.max(0, n) / period));
     $('#tideFill').setAttribute('width', String(220 * fill));
     this.renderRegistre();
@@ -196,7 +196,7 @@ export class Hud {
   // ---------- Modèles 3D montrés dans l'interface ----------
 
   unitSubject(type, owner = this.me) {
-    return { kind: 'unit', type, color: this.game.faction(owner).color };
+    return { kind: 'unit', type, color: this.game.faction(owner).color, skin: owner };
   }
 
   subjectOf(sel) {
@@ -205,21 +205,22 @@ export class Hud {
       const u = sel.unit;
       const color = g.faction(u.owner).color;
       return u.vessel
-        ? { kind: 'vessel', type: u.vessel, color, seed: u.id }
-        : { kind: 'unit', type: u.type, color, seed: u.id };
+        ? { kind: 'vessel', type: u.vessel, color, seed: u.id, skin: u.owner }
+        : { kind: 'unit', type: u.type, color, seed: u.id, skin: u.owner };
     }
     if (sel.kind === 'city') {
       const c = sel.city;
-      if (c.owner == null) return { kind: 'sanctuary', seed: c.id };
+      if (c.owner == null) return { kind: c.fanal ? 'fanal' : 'sanctuary', seed: c.id };
       const f = g.faction(c.owner);
-      return { kind: 'city', level: c.level, capital: c.capital, color: f.color, light: f.light, seed: c.id };
+      if (c.fanal) return { kind: 'fanal', color: f.color, light: f.light, seed: c.id, skin: f.id };
+      return { kind: 'city', level: c.level, capital: c.capital, color: f.color, light: f.light, seed: c.id, skin: f.id };
     }
     // Même graine que sur le plateau : la case est identique à celle de la carte.
     const t = g.tile(sel.x, sel.y);
-    if (t.terrain !== 'land' && !t.resource) return null;
+    if (t.terrain !== 'land' && !t.resource && !t.building) return null;
     return {
       kind: 'tile',
-      tile: { terrain: t.terrain, feature: t.feature, resource: t.resource, sink: t.sink || 0, city: null },
+      tile: { terrain: t.terrain, feature: t.feature, resource: t.resource, building: t.building, sink: 0, city: null },
       seed: (sel.y * g.size + sel.x) * 7 + 3,
     };
   }
@@ -229,11 +230,19 @@ export class Hud {
     const color = this.game.faction(this.me).color;
     const out = [];
     for (const [type, d] of Object.entries(UNITS)) if (d.tech === id) out.push({ name: d.name, subject: this.unitSubject(type) });
-    if (id === 'navigation') out.push({ name: VESSELS.barque.name, subject: { kind: 'vessel', type: 'barque', color } });
-    if (id === 'navires' || id === 'leviathan') out.push({ name: VESSELS.navire.name, subject: { kind: 'vessel', type: 'navire', color } });
+    const skin = this.me;
+    if (id === 'navigation') {
+      out.push({ name: 'Port', subject: { kind: 'tile', tile: { terrain: 'shallow', building: 'port', sink: 0, city: null }, seed: 21 } });
+      out.push({ name: VESSELS.barque.name, subject: { kind: 'vessel', type: 'barque', color, skin } });
+    }
+    for (const [type, v] of Object.entries(VESSELS)) {
+      if (v.tech === id) out.push({ name: v.name, subject: { kind: 'vessel', type, color, skin } });
+    }
+    if (id === 'fanaux') out.push({ name: 'Fanal', subject: { kind: 'fanal', color, light: this.game.faction(this.me).light, seed: 21, skin } });
     for (const [res, r] of Object.entries(RESOURCES)) {
       if (r.tech !== id) continue;
-      const tile = { terrain: res === 'nacre' ? 'shallow' : 'land', feature: null, resource: res, sink: 0, city: null };
+      const feature = res === 'mine' || res === 'relique' ? 'falaise' : null;
+      const tile = { terrain: r.water ? 'shallow' : 'land', feature, resource: res, sink: 0, city: null };
       out.push({ name: r.name, subject: { kind: 'tile', tile, seed: 21 } });
     }
     return out;
@@ -247,7 +256,7 @@ export class Hud {
   unitHtml(u) {
     const g = this.game;
     const s = g.stats(u);
-    const base = UNITS[u.type];
+    const base = UNITS[u.type] ?? MONSTERS[u.type];
     const mine = u.owner === this.me;
     const title = u.vessel ? `${s.name}<small>${base.name} à bord</small>` : s.name;
     let actions = '';
@@ -256,11 +265,23 @@ export class Hud {
         const city = g.cityAt(u.x, u.y);
         actions += `<button class="btn btn-accent" data-action="capture">Allumer le feu de ${city.owner == null ? 'ce sanctuaire' : city.name}</button>`;
       }
+      // Récolter : seulement si la troupe se tient sur quelque chose à prendre.
+      const here = g.tile(u.x, u.y);
+      if (here.resource) {
+        const err = g.harvestError(u);
+        const r = RESOURCES[here.resource];
+        actions += `<button class="btn ${err ? '' : 'btn-accent'}" data-action="harvest" ${err ? `disabled title="${err}"` : ''}>${r.water ? 'Pêcher' : 'Récolter'} · +${r.pop} point${r.pop > 1 ? 's' : ''}</button>`;
+      }
+      if (g.hasTech(u.owner, 'fanaux') && !u.vessel && here.city == null) {
+        const err = g.fanalError(u);
+        actions += `<button class="btn" data-action="fanal" ${err ? `disabled title="${err}"` : ''}>Élever un fanal · ${BUILDINGS.fanal.cost} ${oil}</button>`;
+      }
       if (g.canHeal(u)) actions += '<button class="btn" data-action="heal">Veiller</button>';
       if (g.canSacrifice(u)) actions += `<button class="btn" data-action="sacrifice">Sacrifier · +5 ${oil}</button>`;
-      if (u.vessel === 'barque') {
+      const next = u.vessel && VESSELS[u.vessel].next;
+      if (next) {
         const err = g.upgradeError(u);
-        actions += `<button class="btn" data-action="upgrade" ${err ? `disabled title="${err}"` : ''}>Navire noir · ${VESSELS.navire.cost} ${oil}</button>`;
+        actions += `<button class="btn" data-action="upgrade" ${err ? `disabled title="${err}"` : ''}>${VESSELS[next].name} · ${VESSELS[next].cost} ${oil}</button>`;
       }
     }
     let status = '';
@@ -271,7 +292,11 @@ export class Hud {
     const city = g.cityAt(u.x, u.y);
     const capHint = mine && city && city.owner !== this.me && u.moved && !u.vessel
       ? '<p class="note">Reste ici jusqu’au prochain tour pour allumer le feu du culte.</p>' : '';
-    const sinking = g.tile(u.x, u.y).sink ? '<p class="note warn">Cette terre s’enfonce dans la mer.</p>' : '';
+    const here = g.tile(u.x, u.y);
+    const harvestNote = mine && this.myTurn && here.resource && g.harvestError(u)
+      ? `<p class="note">${g.harvestError(u)}</p>` : '';
+    const sinking = g.krakenZone?.tiles.some((t) => t.x === u.x && t.y === u.y)
+      ? '<p class="note warn">Des remous sous lui : le Kraken frappera ici au prochain tour.</p>' : '';
     return `
       <div class="vitrine"></div>
       <h2>${title}</h2>
@@ -284,18 +309,17 @@ export class Hud {
         <div><b>${s.move}·${s.range}</b>Mvt·Portée</div>
       </div>
       <p class="flavor">${u.vessel ? 'Une coque noire sur l’eau noire. Sa portée lui permet de frapper les côtes.' : base.desc}</p>
-      ${status}${capHint}${sinking}
+      ${status}${capHint}${harvestNote}${sinking}
       <div class="actions">${actions}</div>`;
   }
 
   cityHtml(city) {
     const g = this.game;
     if (city.owner == null) {
-      return `<div class="vitrine"></div><h2>Sanctuaire</h2>${this.ownerLine(null)}
-        <p class="flavor">Un cierge éteint sous une voûte de pierre. Amène un fidèle ici et reste un tour pour y allumer le feu de ton culte.</p>`;
+      return `<div class="vitrine"></div><h2>${city.fanal ? 'Fanal éteint' : 'Sanctuaire'}</h2>${this.ownerLine(null)}
+        <p class="flavor">Une lanterne éteinte sous une voûte de pierre. Amène un fidèle ici et reste un tour pour y allumer le feu de ton culte.</p>`;
     }
     const mine = city.owner === this.me;
-    const pops = Array.from({ length: city.level + 1 }, (_, i) => `<span class="${i < city.pop ? 'on' : ''}"></span>`).join('');
     let recruits = '';
     if (mine) {
       recruits = '<h3>Appeler un fidèle</h3><div class="recruits">';
@@ -311,15 +335,27 @@ export class Hud {
           <span class="cost">${def.cost}${oil}</span>
         </button>`;
       }
-      recruits += `</div><p class="note">Fidèles rattachés : ${g.unitCount(city)} / ${city.level + 1}</p>`;
+      recruits += `</div><p class="note">Fidèles rattachés : ${g.unitCount(city)} / ${g.capacity(city)}</p>`;
     }
+    // Un fanal ne grandit pas : ses récoltes nourrissent le phare le plus proche.
+    if (city.fanal) {
+      const home = g.phareOf(city);
+      return `
+        <div class="vitrine"></div>
+        <h2>${city.name}<small>Fanal</small></h2>
+        ${this.ownerLine(city.owner)}
+        <p class="flavor">Un petit phare de pierre. Il tient le territoire alentour et accueille un fidèle.</p>
+        ${home ? `<p class="note">Ses récoltes éclairent ${home.name}.</p>` : ''}
+        ${recruits}`;
+    }
+    const pops = Array.from({ length: city.level + 1 }, (_, i) => `<span class="${i < city.pop ? 'on' : ''}"></span>`).join('');
     return `
       <div class="vitrine"></div>
       <h2>${city.name}${city.capital ? '<small>Capitale</small>' : ''}</h2>
       ${this.ownerLine(city.owner)}
       <p>Niveau <b>${city.level}</b> · produit <b>${city.level + (city.capital ? 1 : 0)}</b> ${oil} par tour</p>
       <div class="pop">${pops}</div>
-      <p class="note">Récolte les ressources du territoire pour faire grandir la cité.</p>
+      <p class="note">Lumière : ${city.pop} / ${city.level + 1}. Chaque récolte du territoire et chaque culte croisé l’éclairent davantage.</p>
       ${recruits}`;
   }
 
@@ -327,16 +363,26 @@ export class Hud {
     const g = this.game;
     const t = g.tile(x, y);
     const [name, desc] = TERRAIN_NAMES[t.feature ?? t.terrain];
-    let res = '';
+    let body = '';
     if (t.resource) {
       const r = RESOURCES[t.resource];
-      const err = this.myTurn ? g.harvestError(x, y) : 'Attends ton tour.';
-      res = `<p><b>${r.name}</b> — +${r.pop} fidèle${r.pop > 1 ? 's' : ''}</p>
-        <div class="actions"><button class="btn" data-action="harvest" ${err ? `disabled title="${err}"` : ''}>Récolter · ${r.cost} ${oil}</button></div>
+      const lacks = r.tech && !g.hasTech(this.me, r.tech) ? ` Nécessite ${TECHS[r.tech].name}.` : '';
+      const regrow = t.regrowAt > g.turn ? ` Repousse dans ${t.regrowAt - g.turn} tour${t.regrowAt - g.turn > 1 ? 's' : ''}.` : '';
+      body += `<h3>${r.name}</h3>
+        <p class="flavor">${r.desc}</p>
+        <p>+${r.pop} point${r.pop > 1 ? 's' : ''} de lumière${r.regrow ? ` · repousse en ${r.regrow} tours` : ''}</p>
+        <p class="note">${r.water ? 'Amène un bateau ici' : 'Amène une troupe ici'} : au tour suivant, elle pourra ${r.water ? 'pêcher' : 'récolter'}.${lacks}${regrow}</p>`;
+    }
+    if (t.building === 'port') {
+      body += `<h3>Port</h3><p class="note">Tes fidèles embarquent ici, et leurs bateaux y montent en rang.</p>`;
+    } else if (t.terrain === 'shallow' && t.owner === this.me) {
+      const err = this.myTurn ? g.portError(x, y) : 'Attends ton tour.';
+      body += `<div class="actions"><button class="btn" data-action="port" ${err ? `disabled title="${err}"` : ''}>Construire un port · ${BUILDINGS.port.cost} ${oil}</button></div>
         ${err ? `<p class="note">${err}</p>` : ''}`;
     }
-    const sink = t.sink ? `<p class="note warn">Condamnée par la marée (stade ${t.sink} sur 3).</p>` : '';
-    return `<div class="vitrine"></div><h2>${name}</h2>${t.owner != null ? this.ownerLine(t.owner) : ''}<p class="flavor">${desc}</p>${sink}${res}`;
+    const kraken = g.krakenZone?.tiles.some((z) => z.x === x && z.y === y)
+      ? '<p class="note warn">Des remous : le Kraken frappera ici au prochain tour.</p>' : '';
+    return `<div class="vitrine"></div><h2>${name}</h2>${t.owner != null ? this.ownerLine(t.owner) : ''}<p class="flavor">${desc}</p>${kraken}${body}`;
   }
 
   act(action, arg) {
@@ -351,7 +397,12 @@ export class Hud {
       return;
     }
     else if (action === 'upgrade') g.upgradeShip(sel.unit);
-    else if (action === 'harvest') g.harvest(sel.x, sel.y);
+    else if (action === 'harvest') g.harvest(sel.unit);
+    else if (action === 'fanal') {
+      if (g.buildFanal(sel.unit)) this.toast('Un fanal s’allume.');
+    } else if (action === 'port') {
+      if (g.buildPort(sel.x, sel.y)) this.toast('Un port est bâti.');
+    }
     else if (action === 'train') {
       const unit = g.train(sel.city, arg);
       if (unit) this.toast(`${UNITS[arg].name} rejoint ${sel.city.name}.`);
@@ -363,13 +414,18 @@ export class Hud {
 
   renderRegistre() {
     const g = this.game;
-    const rows = [...g.factions].sort((a, b) => g.score(b.id) - g.score(a.id)).map((f) => {
-      const pips = `<i style="background:${f.color}"></i>`.repeat(g.citiesOf(f.id).length);
+    // On ne connaît que les cultes croisés en chemin.
+    const met = g.faction(this.me).met;
+    const known = g.factions.filter((f) => met.has(f.id));
+    const rows = known.sort((a, b) => g.score(b.id) - g.score(a.id)).map((f) => {
+      const pips = `<i style="background:${f.color}"></i>`.repeat(g.phares(f.id).length);
       return `<div class="reg-row${f.alive ? '' : ' dead'}">
         <div class="reg-top"><span style="color:${f.color}">${f.name}</span><b>${g.score(f.id)}</b></div>
         <div class="reg-pips">${pips || '<em>éteint</em>'}</div>
       </div>`;
     });
+    const unknown = g.factions.length - known.length;
+    if (unknown) rows.push(`<p class="reg-unknown">${unknown === 1 ? 'Un culte rôde' : `${unknown} cultes rôdent`} encore dans la brume.</p>`);
     $('#registreList').innerHTML = rows.join('');
   }
 
@@ -584,11 +640,20 @@ export class Hud {
       this.toast(`${e.city.name} atteint le niveau ${e.city.level}${bonus}.`);
     } else if (e.type === 'eliminated') {
       this.toast(`${e.faction.name} ont disparu dans les flots.`, e.faction.color);
-    } else if (e.type === 'tide') {
-      const lost = e.submerged.filter((t) => seen(t.x, t.y)).length;
-      this.toast(lost ? `La marée monte : ${lost} terre${lost > 1 ? 's' : ''} englouties.` : 'La marée monte. De nouvelles côtes s’enfoncent.', '#9fc3c9');
+    } else if (e.type === 'meet' && e.faction.id === this.me) {
+      this.toast(`Tu croises ${e.other.name}. Tes phares gagnent ${RULES.meetBonus} point de lumière.`, e.other.color);
+    } else if (e.type === 'krakenWarn') {
+      const near = e.zone.tiles.some((t) => seen(t.x, t.y));
+      this.toast(near ? 'Des remous agitent la baie : le Kraken y frappera au prochain tour.' : 'Le Kraken remue quelque part sous la brume.', '#9fc3c9');
+    } else if (e.type === 'krakenStrike') {
+      const mine = e.hit.filter((u) => u.owner === this.me).length;
+      if (mine) this.toast(`Le Kraken frappe : ${mine} de tes fidèles ${mine > 1 ? 'sont touchés' : 'est touché'}.`, '#e58c7a');
+      else if (e.zone.tiles.some((t) => seen(t.x, t.y))) this.toast('Le Kraken surgit de la baie.', '#9fc3c9');
+    } else if (e.type === 'krakenReward' && e.unit.owner === this.me) {
+      this.toast(`Tentacule abattu : +${e.amount} huile et +${e.amount} points de lumière.`, '#8fc9a0');
     } else if (e.type === 'death' && e.unit.owner === this.me) {
       if (this.sel?.unit === e.unit) this.select(null);
     }
+    if (e.type === 'krakenWarn' || e.type === 'krakenStrike') this.refresh();
   }
 }

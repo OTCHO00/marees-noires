@@ -10,6 +10,8 @@
 //                 explose.
 //   Barque      — le passeur lance une fiole de feu : gerbe de braises.
 //   Navire noir — bordée de trois éclats d'os, fumée sur le flanc.
+//   Nef abyssale — l'œil de proue s'ouvre et crache un rayon d'abysse.
+//   Tentacule   — le bras se dresse et s'abat sur sa proie ; gerbe d'eau.
 //
 // `attackFx(kind, ctx)` décrit l'attaque sans rien ajouter à la scène :
 //   impact : délai (ms) avant que le coup ne porte ;
@@ -502,7 +504,101 @@ function navire({ from, to, color, dir }) {
   };
 }
 
-const KINDS = { acolyte, guetteur, harponneur, gardien, mortier, barque, navire };
+function nef({ from, to, color, dir }) {
+  const charge = 260;
+  const impact = charge + 120;
+  const eye = from.clone().addScaledVector(dir, 0.55).add(new THREE.Vector3(0, 0.24, 0));
+  const hit = to.clone().add(new THREE.Vector3(0, 0.24, 0));
+  const len = eye.distanceTo(hit);
+  const geo = new THREE.CylinderGeometry(0.035, 0.05, 1, 12, 1, true);
+  geo.translate(0, 0.5, 0);
+  const ray = new THREE.Mesh(geo, glow(color, 0.75, 1.6));
+  ray.position.copy(eye);
+  ray.quaternion.setFromUnitVectors(UP, hit.clone().sub(eye).normalize());
+  return {
+    impact,
+    pose: {
+      dur: 820,
+      fn: (k) => ({ roll: Math.sin(seg(k, 0.3, 1) * Math.PI * 2) * 0.06 * (1 - k), fwd: -0.06 * Math.sin(seg(k, 0.3, 0.6) * Math.PI) }),
+    },
+    fx: [
+      // L'œil se charge : une lueur qui gonfle à la proue.
+      flash(eye, color, { start: 0, dur: charge + 60, size: 0.1, intensity: 2.5 }),
+      particles(eye, color, {
+        start: 0, n: 18, life: charge, size: 5, gravity: 0,
+        vel: () => new THREE.Vector3(rand(-1, 1), rand(-1, 1), rand(-1, 1)).normalize().multiplyScalar(-0.4),
+      }),
+      {
+        start: charge, dur: 420, obj: ray, light: { color, intensity: 3, distance: 2.5 },
+        update(k) {
+          ray.scale.set(1 - k * 0.6, len * out3(Math.min(1, k * 5)), 1 - k * 0.6);
+          ray.material.opacity = 0.75 * (1 - k) * (0.8 + Math.random() * 0.2);
+          this.level = 1 - k;
+        },
+      },
+      flash(hit, color, { start: impact, dur: 420, size: 0.4, intensity: 5, distance: 3.5 }),
+      shockwave(to.clone().add(new THREE.Vector3(0, 0.03, 0)), color, { start: impact, dur: 520, from: 0.15, to: 1, width: 0.08 }),
+      burst(hit, color, { start: impact, n: 26, speed: 1.4, life: 560, size: 6 }),
+    ],
+  };
+}
+
+// Gerbe d'eau : des gouttes qui jaillissent haut et retombent.
+function splash(at, { start = 0, n = 26, height = 1.6, spread = 0.6, life = 800 } = {}) {
+  return particles(at, '#cfe3dc', {
+    start, n, life, size: 6, gravity: 4.2, additive: false, opacity: 0.85,
+    vel: () => {
+      const a = Math.random() * Math.PI * 2;
+      const s = rand(0.1, 1) * spread;
+      return new THREE.Vector3(Math.cos(a) * s, rand(0.5, 1) * height * 1.6, Math.sin(a) * s);
+    },
+  });
+}
+
+function tentacule({ to }) {
+  const impact = 420;
+  const ground = to.clone().add(new THREE.Vector3(0, 0.03, 0));
+  return {
+    impact,
+    pose: {
+      dur: 760,
+      // Le bras se cabre en arrière, s'étire, puis s'abat de tout son long.
+      fn: (k) => {
+        const rear = Math.sin(seg(k, 0, 0.45) * Math.PI * 0.5) * (1 - seg(k, 0.45, 0.55));
+        const slam = Math.sin(seg(k, 0.45, 0.85) * Math.PI);
+        return { tilt: -rear * 0.5 + slam * 1.05, sy: 1 + rear * 0.25, fwd: slam * 0.25 };
+      },
+    },
+    fx: [
+      splash(ground, { start: impact, n: 22, height: 0.9, spread: 0.7, life: 700 }),
+      shockwave(ground, '#9fc3c9', { start: impact, dur: 520, from: 0.15, to: 0.9, width: 0.1, opacity: 0.7 }),
+      flash(ground.clone().add(new THREE.Vector3(0, 0.15, 0)), '#9fc3c9', { start: impact, dur: 240, size: 0.16, intensity: 2 }),
+    ],
+  };
+}
+
+const KINDS = { acolyte, guetteur, harponneur, gardien, mortier, barque, navire, nef, tentacule };
+
+// La frappe du Kraken sur une zone : l'eau se soulève au centre, puis une
+// gerbe jaillit sur chaque case, et une grande onde balaie la baie.
+export function krakenStrikeFx(center, tiles, groundY) {
+  const impact = 520;
+  const fx = [
+    // Le centre se creuse puis explose.
+    particles(center, '#0b1416', {
+      start: 0, n: 30, life: impact, size: 9, gravity: 0, additive: false, opacity: 0.7,
+      vel: () => {
+        const a = Math.random() * Math.PI * 2;
+        return new THREE.Vector3(Math.cos(a) * 0.5, 0.02, Math.sin(a) * 0.5);
+      },
+    }),
+    splash(center.clone().setY(groundY), { start: impact, n: 46, height: 2.2, spread: 0.9, life: 1100 }),
+    shockwave(center.clone().setY(groundY + 0.03), '#9fc3c9', { start: impact, dur: 900, from: 0.2, to: 2.2, width: 0.06, opacity: 0.8 }),
+    shockwave(center.clone().setY(groundY + 0.03), '#cfe3dc', { start: impact + 120, dur: 900, from: 0.2, to: 1.6, width: 0.04, opacity: 0.5 }),
+  ];
+  tiles.forEach((p, i) => fx.push(splash(p.clone().add(new THREE.Vector3(0, 0.02, 0)), { start: impact + 60 + i * 35, n: 12, height: 1, spread: 0.4, life: 800 })));
+  return { impact, fx };
+}
 
 // ctx : { from, to } positions au sol de l'attaquant et de la cible,
 // `color` du culte attaquant.

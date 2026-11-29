@@ -1,9 +1,11 @@
 // Bâtiments des cités et décors des terres. Chaque cité compose ses
-// bâtiments selon son niveau (maisons, chapelle, fumoir, hangar à barques,
-// puits, réverbères) ; les terres nues reçoivent parfois des ruines, des
-// menhirs, un calvaire, une cabane abandonnée ou un cairn.
+// bâtiments selon son niveau (maisons, halle des veilles, fumoir, hangar à
+// barques, puits, réverbères) ; les terres nues reçoivent parfois des ruines,
+// des menhirs, une ancre échouée, une cabane abandonnée ou un cairn. Aucun
+// signe religieux : les cultes ne vénèrent que la lumière et la mer.
+// On trouve aussi ici les constructions du joueur : port et fanal.
 import * as THREE from 'three';
-import { C, LAND_TOP, mat, glowMat, jitter, mesh, tube, gableRoof, house, tower, hull, rng } from './models.js';
+import { C, LAND_TOP, WATER_LEVEL, mat, glowMat, jitter, mesh, tube, gableRoof, house, tower, hull, rng } from './models.js';
 
 // ---------- Bâtiments ----------
 
@@ -27,7 +29,9 @@ export function tallHouse(light, seed) {
   return g;
 }
 
-export function chapel(light, seed) {
+// Halle des veilles : un long bâtiment de pierre flanqué d'une tour de guet
+// coiffée d'une cage à lanterne.
+export function hall(light, seed) {
   const g = new THREE.Group();
   const w = 0.2;
   const d = 0.34;
@@ -40,18 +44,24 @@ export function chapel(light, seed) {
   for (const z of [-0.1, 0.04]) {
     for (const sx of [-1, 1]) g.add(mesh(new THREE.BoxGeometry(0.03, 0.14, 0.04), mat(C.stoneDark), (sx * (w + 0.02)) / 2, 0.09, z));
   }
-  // Clocher en façade.
-  g.add(mesh(new THREE.BoxGeometry(0.11, 0.42, 0.11), mat(C.stone), 0, 0.23, d / 2 + 0.02));
-  const spire = new THREE.ConeGeometry(0.09, 0.26, 4);
-  spire.rotateY(Math.PI / 4);
-  g.add(mesh(spire, mat(C.slate), 0, 0.57, d / 2 + 0.02));
-  g.add(mesh(new THREE.BoxGeometry(0.06, 0.06, 0.12), mat('#0a0e0e'), 0, 0.38, d / 2 + 0.02));
-  g.add(mesh(new THREE.SphereGeometry(0.022, 6, 4), mat(C.iron, { metalness: 0.5, roughness: 0.4 }), 0, 0.37, d / 2 + 0.02));
-  // Rosace et vitraux allumés.
-  const rose = mesh(new THREE.CircleGeometry(0.03, 10), glowMat(light, 2.6), 0, 0.26, d / 2 + 0.077);
-  g.add(rose);
+  // Tour de guet en façade, terrasse crénelée et cage à lanterne.
+  const tz = d / 2 + 0.02;
+  g.add(mesh(new THREE.BoxGeometry(0.11, 0.42, 0.11), mat(C.stone), 0, 0.23, tz));
+  g.add(mesh(new THREE.BoxGeometry(0.14, 0.03, 0.14), mat(C.stoneDark), 0, 0.455, tz));
+  for (const [x, z] of [[-0.055, -0.055], [0.055, -0.055], [-0.055, 0.055], [0.055, 0.055]]) {
+    g.add(mesh(new THREE.BoxGeometry(0.03, 0.04, 0.03), mat(C.stone), x, 0.49, tz + z));
+  }
+  g.add(mesh(new THREE.BoxGeometry(0.05, 0.07, 0.05), glowMat(light, 3.2), 0, 0.52, tz));
+  for (const [x, z] of [[-0.03, -0.03], [0.03, -0.03], [-0.03, 0.03], [0.03, 0.03]]) {
+    g.add(mesh(new THREE.BoxGeometry(0.008, 0.08, 0.008), mat(C.iron), x, 0.52, tz + z));
+  }
+  const cap = new THREE.ConeGeometry(0.045, 0.05, 4);
+  cap.rotateY(Math.PI / 4);
+  g.add(mesh(cap, mat(C.iron), 0, 0.585, tz));
+  // Fenêtres étroites allumées.
+  g.add(mesh(new THREE.BoxGeometry(0.03, 0.07, 0.01), glowMat(light, 2.2), 0, 0.28, tz + 0.057));
   for (const z of [-0.09, 0.05]) g.add(mesh(new THREE.BoxGeometry(0.01, 0.07, 0.03), glowMat(light, 2), w / 2 + 0.003, 0.15, z));
-  g.add(mesh(new THREE.BoxGeometry(0.05, 0.08, 0.01), mat(C.wood), 0, 0.06, d / 2 + 0.077));
+  g.add(mesh(new THREE.BoxGeometry(0.05, 0.08, 0.01), mat(C.wood), 0, 0.06, tz + 0.057));
   return g;
 }
 
@@ -131,9 +141,9 @@ export function city({ level = 1, capital = false, color = '#E8A33D', light = '#
   };
   // Grands bâtiments selon le niveau.
   const big = [];
-  if (level >= 3) big.push((s) => chapel(light, s));
+  if (level >= 3) big.push((s) => hall(light, s));
   if (level >= 4) big.push(r() > 0.5 ? (s) => boathouse(light, s) : (s) => smokehouse(color, s));
-  if (level >= 6) big.push((s) => chapel(color, s));
+  if (level >= 6) big.push((s) => hall(color, s));
   big.slice(0, BACK.length).forEach((make, i) => place(make(seed + i * 5), BACK[i], i === 1 ? Math.PI / 2 : 0, capital ? 0.8 : 0.9));
   // Maisons et petits bâtiments sur les emplacements restants.
   const free = [...BACK.slice(big.length), ...FRONT];
@@ -202,13 +212,27 @@ function menhirs(seed) {
   return g;
 }
 
-function calvary(seed) {
+// Une ancre rouillée échouée dans la lande, une lanterne accrochée au jas.
+function anchor(seed) {
+  const r = rng(seed);
   const g = new THREE.Group();
-  g.add(mesh(jitter(new THREE.BoxGeometry(0.12, 0.05, 0.12), 0.01, seed), mat(C.stoneDark), 0.1, LAND_TOP + 0.025, -0.05));
-  g.add(mesh(new THREE.BoxGeometry(0.025, 0.36, 0.025), mat(C.woodDark), 0.1, LAND_TOP + 0.22, -0.05));
-  g.add(mesh(new THREE.BoxGeometry(0.15, 0.022, 0.022), mat(C.woodDark), 0.1, LAND_TOP + 0.31, -0.05));
-  g.add(mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.03, 5), mat('#8f9a94'), 0.14, LAND_TOP + 0.065, 0.0));
-  g.add(mesh(new THREE.SphereGeometry(0.007, 4, 3), glowMat('#F5C26B', 4), 0.14, LAND_TOP + 0.085, 0.0));
+  const a = new THREE.Group();
+  const rust = mat('#5b4434', { roughness: 0.8 });
+  a.add(mesh(new THREE.CylinderGeometry(0.014, 0.016, 0.3, 6), rust, 0, 0.15, 0));
+  a.add(mesh(new THREE.TorusGeometry(0.025, 0.007, 4, 10), rust, 0, 0.32, 0));
+  const arms = new THREE.TorusGeometry(0.09, 0.013, 4, 12, Math.PI);
+  arms.rotateZ(Math.PI);
+  a.add(mesh(arms, rust, 0, 0.05, 0));
+  for (const sx of [-1, 1]) {
+    const fluke = new THREE.ConeGeometry(0.022, 0.05, 3);
+    a.add(mesh(fluke, rust, sx * 0.09, 0.07, 0));
+  }
+  a.position.set(0.08, LAND_TOP - 0.03, -0.06);
+  a.rotation.set(0.35, r() * Math.PI, 0.2);
+  g.add(a);
+  // Chaîne qui serpente dans l'herbe.
+  g.add(tube([[0.08, LAND_TOP + 0.01, -0.06], [-0.05, LAND_TOP + 0.01, 0.04], [-0.12, LAND_TOP + 0.01, -0.06], [-0.22, LAND_TOP + 0.01, 0.02]], 0.007, '#4a3b30', 10));
+  g.add(mesh(new THREE.SphereGeometry(0.008, 4, 3), glowMat('#F5C26B', 4), 0.1, LAND_TOP + 0.08, 0.0));
   return g;
 }
 
@@ -240,11 +264,81 @@ function cairn(seed) {
   return g;
 }
 
-const PROPS = [ruins, menhirs, calvary, shack, cairn];
+const PROPS = [ruins, menhirs, anchor, shack, cairn];
 
 // Un décor (ou rien) pour une case de terre nue, de façon stable.
 export function landProp(seed) {
   const r = rng(seed * 13 + 5);
   if (r() > 0.32) return null;
   return PROPS[Math.floor(r() * PROPS.length)](seed);
+}
+
+// ---------- Constructions du joueur ----------
+
+// Port : un ponton de planches sur pilotis, des bittes d'amarrage, des
+// cordages et deux lanternes. Posé sur une case d'eau.
+export function port(light, seed = 1) {
+  const r = rng(seed * 5 + 3);
+  const g = new THREE.Group();
+  const deck = WATER_LEVEL + 0.07;
+  // Ponton principal (vers la terre, côté -x) et embarcadère en équerre.
+  for (const [x, z, w, d] of [[-0.12, 0, 0.62, 0.2], [0.14, 0.16, 0.16, 0.36]]) {
+    const planks = Math.round(w / 0.055);
+    for (let i = 0; i < planks; i++) {
+      const px = x - w / 2 + (i + 0.5) * (w / planks);
+      const plank = mesh(new THREE.BoxGeometry(w / planks - 0.006, 0.018, d), mat(i % 3 ? C.wood : C.woodDark), px, deck + (r() - 0.5) * 0.006, z);
+      plank.rotation.y = (r() - 0.5) * 0.04;
+      g.add(plank);
+    }
+    for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      g.add(mesh(new THREE.CylinderGeometry(0.016, 0.018, 0.22, 5), mat(C.woodDark), x + (sx * w) / 2.2, deck - 0.09, z + (sz * d) / 2.2));
+    }
+  }
+  // Bittes, cordages et caisses.
+  for (const [x, z] of [[0.04, -0.08], [0.2, 0.3]]) {
+    g.add(mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.05, 6), mat(C.iron), x, deck + 0.035, z));
+    const coil = mesh(new THREE.TorusGeometry(0.03, 0.008, 4, 10), mat('#8a7a5a'), x - 0.05, deck + 0.015, z);
+    coil.rotation.x = Math.PI / 2;
+    g.add(coil);
+  }
+  g.add(mesh(jitter(new THREE.BoxGeometry(0.07, 0.06, 0.07), 0.006, seed), mat(C.woodDark), -0.3, deck + 0.04, 0.05));
+  // Deux lanternes sur des perches.
+  for (const [x, z] of [[-0.02, 0.09], [0.21, 0.32]]) {
+    g.add(mesh(new THREE.CylinderGeometry(0.006, 0.008, 0.22, 4), mat(C.woodDark), x, deck + 0.11, z));
+    g.add(mesh(new THREE.BoxGeometry(0.032, 0.04, 0.032), glowMat(light, 3.5), x, deck + 0.23, z));
+  }
+  const lamp = new THREE.PointLight(light, 1.4, 2, 1.8);
+  lamp.position.set(0.1, deck + 0.3, 0.2);
+  g.add(lamp);
+  return g;
+}
+
+// Fanal : un petit phare de pierre trapu, sa lanterne à la couleur du culte.
+export function fanal({ color = '#E8A33D', light = '#F5C26B', seed = 1 } = {}) {
+  const r = rng(seed * 7 + 1);
+  const g = new THREE.Group();
+  const base = jitter(new THREE.CylinderGeometry(0.15, 0.18, 0.06, 8), 0.01, seed);
+  g.add(mesh(base, mat(C.stoneDark), 0, LAND_TOP + 0.03, 0));
+  const shaft = jitter(new THREE.CylinderGeometry(0.075, 0.105, 0.42, 8, 3), 0.006, seed + 1);
+  g.add(mesh(shaft, mat(C.stone), 0, LAND_TOP + 0.27, 0));
+  // Bandes sombres et porte.
+  for (const y of [0.17, 0.33]) g.add(mesh(new THREE.CylinderGeometry(0.098 - y * 0.06, 0.1 - y * 0.06, 0.03, 8), mat(C.stoneDark), 0, LAND_TOP + y, 0));
+  g.add(mesh(new THREE.BoxGeometry(0.05, 0.08, 0.01), mat(C.wood), 0, LAND_TOP + 0.1, 0.1));
+  // Galerie, lanterne et toit.
+  g.add(mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.02, 8), mat(C.iron), 0, LAND_TOP + 0.49, 0));
+  g.add(mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.08, 8), glowMat(light, 4), 0, LAND_TOP + 0.54, 0));
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + 0.4;
+    g.add(mesh(new THREE.BoxGeometry(0.008, 0.09, 0.008), mat(C.iron), Math.cos(a) * 0.058, LAND_TOP + 0.54, Math.sin(a) * 0.058));
+  }
+  g.add(mesh(new THREE.ConeGeometry(0.075, 0.08, 8), mat(C.iron), 0, LAND_TOP + 0.62, 0));
+  // Quelques pierres et une caisse au pied.
+  for (let i = 0; i < 3; i++) {
+    const s = 0.025 + r() * 0.02;
+    g.add(mesh(jitter(new THREE.DodecahedronGeometry(s, 0), s * 0.3, seed + i), mat(C.stoneDark), (r() - 0.5) * 0.5, LAND_TOP + s * 0.5, 0.15 + r() * 0.15));
+  }
+  const lamp = new THREE.PointLight(color, 2.2, 2.8, 1.8);
+  lamp.position.set(0, LAND_TOP + 0.56, 0);
+  g.add(lamp);
+  return g;
 }

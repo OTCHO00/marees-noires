@@ -3,6 +3,8 @@
 import './style.css';
 import './ui/menu.css';
 import { Game } from './core/game.js';
+import { MAP_TYPES } from './core/map.js';
+import { THEMES } from './three/themes.js';
 import { aiTurn } from './core/ai.js';
 import { FACTIONS } from './core/data.js';
 import { Renderer3D } from './three/renderer3d.js';
@@ -15,17 +17,16 @@ const $ = (sel) => document.querySelector(sel);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const SIZES = [
-  { label: 'Petit', size: 14 },
-  { label: 'Moyen', size: 18 },
-  { label: 'Grand', size: 22 },
+  { label: 'Petit', size: 16 },
+  { label: 'Moyen', size: 20 },
+  { label: 'Grand', size: 24 },
 ];
 
-const setup = { faction: 0, rivals: 2, size: 18 };
+const setup = { faction: 0, rivals: 2, size: 20 };
 
 const MOTTOS = [
   '«\u00a0Tant qu’une flamme brûle, la mer n’a pas gagné.\u00a0»',
   '«\u00a0Nous sommes nés de l’eau, nous y retournerons.\u00a0»',
-  '«\u00a0Ce qui dort sous les flots a soif.\u00a0»',
   '«\u00a0Nous avons vu ce qui vient. Nous attendons.\u00a0»',
 ];
 
@@ -59,7 +60,7 @@ picker(
 );
 picker(
   $('#rivalPicker'),
-  [1, 2, 3].map((n) => ({ n, html: String(n) })),
+  [1, 2].map((n) => ({ n, html: String(n) })),
   (i) => i.n === setup.rivals,
   (i) => (setup.rivals = i.n),
 );
@@ -77,6 +78,14 @@ const params = new URLSearchParams(location.search);
 const WATER = params.get('eau') ?? undefined;
 // Arène de test des attaques (?arene) : la partie démarre aussitôt.
 const ARENA = params.has('arene');
+// Type de carte imposé (?carte=atolls) ; sinon tiré au hasard à chaque partie.
+const MAP_TYPE = params.get('carte') ?? undefined;
+const pickMap = () => {
+  if (MAP_TYPES[MAP_TYPE]) return MAP_TYPE;
+  if (ARENA) return 'archipel';
+  const ids = Object.keys(MAP_TYPES);
+  return ids[Math.floor(Math.random() * ids.length)];
+};
 const menu = createMenuScene($('#menuScene'), { water: WATER ?? 'abysse' });
 // Trois vues dans la même colonne ; la navigation latérale suit la vue
 // active, et son point glisse vers l'entrée survolée.
@@ -130,7 +139,7 @@ $('#startBtn').onclick = () => {
 };
 $('#restartBtn').onclick = () => location.reload();
 if (ARENA) {
-  setup.size = 22;
+  setup.size = 24;
   $('#sandbox').checked = true;
   $('#startBtn').click();
 }
@@ -140,7 +149,7 @@ if (ARENA) {
 function startGame() {
   const others = FACTIONS.filter((f) => f.id !== setup.faction).slice(0, setup.rivals);
   const players = [{ faction: setup.faction, human: true }, ...others.map((f) => ({ faction: f.id }))];
-  const game = new Game({ size: setup.size, players, sandbox: $('#sandbox').checked, reveal: $('#reveal').checked });
+  const game = new Game({ size: setup.size, players, sandbox: $('#sandbox').checked, reveal: $('#reveal').checked, mapType: pickMap() });
   const me = setup.faction;
   const focus = ARENA ? buildArena(game, me) : null;
   const renderer = new Renderer3D($('#board'), game, me, { water: WATER });
@@ -150,7 +159,8 @@ function startGame() {
   const capital = game.citiesOf(me)[0];
   renderer.centerOn(focus?.x ?? capital.x, focus?.y ?? capital.y, true);
   renderer.setZoom(focus ? 6 : window.innerWidth < 720 ? 4.2 : 3.6);
-  hud.toast(focus ? ARENA_HINT : 'Ta lanterne est allumée. Explore la brume et rallume les sanctuaires.');
+  const theme = THEMES[game.mapType];
+  hud.toast(focus ? ARENA_HINT : `${MAP_TYPES[game.mapType].name} — ${theme.name}. ${theme.sub}.`);
 
   game.on((e) => {
     if (e.type === 'gameover') setTimeout(() => showEnd(game, me), 900);

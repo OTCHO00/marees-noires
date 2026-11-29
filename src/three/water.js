@@ -19,6 +19,8 @@ export const WATER_STYLES = {
   aplats: { name: 'Aplats (actuelle)', desc: 'L’ancienne mer : aplats de couleur, écume et vaguelettes.' },
 };
 export const DEFAULT_WATER = 'aplats';
+// Palette d'origine des aplats : abysses, large, hauts-fonds, écume, rides.
+export const SEA_PALETTE = ['#05090b', '#0b181b', '#132a2a', '#7d9e98', '#284744'];
 
 const vertexShader = /* glsl */ `
 varying vec2 vXZ;
@@ -44,6 +46,8 @@ uniform vec3 uLightPos[${MAX_LIGHTS}];
 uniform vec3 uLightCol[${MAX_LIGHTS}];
 uniform vec3 uFade;
 uniform vec2 uFadeRange;
+// Palette de la mer « aplats » (linéaire) : abysses, large, hauts-fonds, écume, rides.
+uniform vec3 uPal[5];
 varying vec2 vXZ;
 varying vec3 vWorld;
 varying float vDepth;
@@ -262,16 +266,23 @@ void main() {
   vec4 field = fieldAt(vXZ);
   float shallow = field.r;
   float dist = field.b * ${FAR.toFixed(1)};
-  // Palette d'origine, donnée en sRGB.
-  vec3 uDeep = pow(vec3(0.0196, 0.0353, 0.0431), vec3(2.2));
-  vec3 uMid = pow(vec3(0.0431, 0.0941, 0.1059), vec3(2.2));
-  vec3 uShallow = pow(vec3(0.0745, 0.1647, 0.1647), vec3(2.2));
-  vec3 uFoam = pow(vec3(0.49, 0.62, 0.596), vec3(2.2));
-  vec3 uRipple = pow(vec3(0.157, 0.278, 0.267), vec3(2.2));
+  // Palette donnée par le thème de la carte (voir setPalette).
+  vec3 uDeep = uPal[0];
+  vec3 uMid = uPal[1];
+  vec3 uShallow = uPal[2];
+  vec3 uFoam = uPal[3];
+  vec3 uRipple = uPal[4];
 
   float aa = fwidth(shallow) * 1.5;
-  vec3 col = mix(uDeep, uMid, smoothstep(0.3 - aa, 0.3 + aa, shallow));
-  col = mix(col, uShallow, smoothstep(0.68 - aa, 0.68 + aa, shallow));
+  // Les abysses ne forment plus de carrés noirs : l'eau s'assombrit peu à
+  // peu en s'éloignant des côtes, sur un bord ondulé, sans jamais tomber au
+  // noir complet.
+  float warp = (noise(vXZ * 0.35 + uTime * 0.01) - 0.5) * 1.8 + (noise(vXZ * 1.3) - 0.5) * 0.6;
+  float depth = smoothstep(0.4, 3.6, dist + warp);
+  vec3 col = mix(uMid, uDeep, depth * 0.35);
+  // Les hauts-fonds se fondent dans le large sur une bande large et ondulée.
+  float shelf = smoothstep(0.3, 0.95, shallow + (noise(vXZ * 0.9 + 4.0) - 0.5) * 0.3);
+  col = mix(col, uShallow, shelf);
   col *= 0.94 + 0.06 * noise(vXZ * 0.4 + uTime * 0.02);
   for (int i = 0; i < ${MAX_LIGHTS}; i++) {
     float d = length(vXZ - uLightPos[i].xz);
@@ -327,6 +338,7 @@ export function createWater(size, { planeSize, fade = null, style = DEFAULT_WATE
     uLightCol: { value: Array.from({ length: MAX_LIGHTS }, () => new THREE.Color(0, 0, 0)) },
     uFade: { value: new THREE.Color(fade?.color ?? '#000000') },
     uFadeRange: { value: new THREE.Vector2(fade?.near ?? 1e5, fade?.far ?? 2e5) },
+    uPal: { value: SEA_PALETTE.map((c) => new THREE.Color(c)) },
   };
   // Couleurs exactes de la palette : pas de compression des tons.
   const makeMaterial = (s) => new THREE.ShaderMaterial({
@@ -349,6 +361,8 @@ export function createWater(size, { planeSize, fade = null, style = DEFAULT_WATE
 
   // Direction de la lune (vers le ciel), pour les reflets.
   sea.userData.setMoon = (dir) => uniforms.uMoon.value.copy(dir).normalize();
+  // Teinte de la mer « aplats » : cinq couleurs sRGB (abysses → rides).
+  sea.userData.setPalette = (colors) => colors.forEach((c, i) => uniforms.uPal.value[i].set(c));
 
   // Champ côtier : R = hauts-fonds, G = case engloutie, B = distance à la
   // terre. `kind(x, y)` renvoie 'land', 'sunken', 'shallow' ou 'deep'.

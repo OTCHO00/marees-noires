@@ -10,42 +10,47 @@ import { createWater } from './water.js';
 import { createFog } from './fog.js';
 import * as B from './buildings.js';
 import * as U from './units.js';
-import { attackFx } from './attacks.js';
+import { attackFx, krakenStrikeFx } from './attacks.js';
+import { withSkin } from './skins.js';
+import { THEMES, applyTheme, themeProp, themeSeaProp, themeMangrove } from './themes.js';
+import { VESSELS } from '../core/data.js';
 
 const STEP_MS = 170;
 const LIGHT_POOL = 14; // nombre fixe de lumières : évite de recompiler les shaders
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const ELEV = (35.264 * Math.PI) / 180;
 
-// Modèle d’une case (terre, décor, ressource), avant fusion. Sert au plateau
-// et aux vignettes de l’interface ; `null` pour l’eau sans ressource.
-export function tileModel(t, seed) {
+// Modèle d’une case (terre, décor, ressource, port), avant fusion. Sert au
+// plateau et aux vignettes de l’interface ; `null` pour l’eau vide.
+// `spent` : un jardin ou une mine qui repousse.
+export function tileModel(t, seed, { spent = false } = {}) {
   const root = new THREE.Group();
   if (t.terrain === 'land') {
     root.add(M.landBlock(seed, { sink: t.sink || 0 }));
     const top = -0.14 * (t.sink || 0);
     const deco = new THREE.Group();
     deco.position.y = top;
-    if (t.city == null && t.feature === 'mangrove') deco.add(M.mangrove(seed));
+    if (t.city == null && t.feature === 'mangrove') deco.add(themeMangrove(seed, M.mangrove));
     if (t.city == null && t.feature === 'falaise') deco.add(M.falaise(seed));
     if (t.resource === 'relique') deco.add(M.relique());
     if (t.resource === 'epave') deco.add(M.epave(seed));
+    if (t.resource === 'basalte') deco.add(M.basalte(seed));
+    if (t.resource === 'ferme') deco.add(M.ferme(seed, { spent }));
+    if (t.resource === 'mine') deco.add(M.mine(seed, { spent }));
     if (!t.feature && !t.resource && t.city == null && !t.sink) {
-      const prop = B.landProp(seed);
+      const prop = themeProp(seed);
       if (prop) deco.add(prop);
     }
-    if (t.sink >= 2) {
-      for (const [dx, dz, h] of [[-0.2, 0.1, 0.34], [0.18, -0.15, 0.22]]) {
-        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, h, 6), M.mat('#3b403c'));
-        col.position.set(dx, M.LAND_TOP + h / 2, dz);
-        deco.add(col);
-      }
-    }
     root.add(deco);
-  } else if (t.resource === 'nacre') {
-    root.add(M.nacre(seed));
+  } else if (t.resource || t.building) {
+    if (t.resource === 'nacre') root.add(M.nacre(seed));
+    if (t.resource === 'banc') root.add(M.banc(seed));
+    if (t.building === 'port') root.add(B.port('#F5C26B', seed));
   } else {
-    return null;
+    // Eau libre : parfois un décor propre à la carte (bouée, glace, épave…).
+    const prop = themeSeaProp(seed, t);
+    if (!prop) return null;
+    root.add(prop);
   }
   return root;
 }
@@ -77,13 +82,21 @@ export class Renderer3D {
     this.glide = null;
     this.raycaster = new THREE.Raycaster();
 
+    // Le thème de la carte : matière, ciel, brume et mer.
+    this.theme = THEMES[game.mapType] ?? THEMES.archipel;
+    applyTheme(this.theme);
+    this.scene.background.set(this.theme.sky);
+    this.scene.fog.color.set(this.theme.fog);
+    this.animated = new Set(); // décors fusionnés qui ont des parties animées
+
     this.waterStyle = water;
     this.buildSea();
     this.buildLightPool();
     this.buildOverlay();
     this.hlGroup = new THREE.Group();
     this.borderGroup = new THREE.Group();
-    this.fog = createFog(game.size);
+    this.fog = createFog(game.size, { palette: this.theme.mist });
+    this.buildCenterpiece();
     this.scene.add(this.hlGroup, this.borderGroup, this.fog);
     this.selectionRing = this.ring(0.37, 0.45, '#E8A33D', 0.9);
     this.hoverRing = this.ring(0.42, 0.45, '#CFE3DC', 0.35);
@@ -185,8 +198,29 @@ export class Renderer3D {
 
   buildSea() {
     this.sea = createWater(this.game.size, { style: this.waterStyle });
+    this.sea.userData.setPalette(this.theme.sea);
     this.scene.add(this.sea);
     this.recolorSea();
+  }
+
+  // La pièce maîtresse d'une carte (le Dormeur du Cratère), au centre ; elle
+  // n'apparaît qu'une fois le centre découvert.
+  buildCenterpiece() {
+    if (!this.theme.centerpiece) return;
+    const c = (this.game.size - 1) / 2;
+    const piece = M.bake(this.theme.centerpiece());
+    for (const e of piece.userData.emitters) {
+      const l = new THREE.PointLight(e.color, e.intensity, e.distance, 1.6);
+      l.position.copy(e.local);
+      piece.add(l);
+    }
+    piece.userData.emitters = [];
+    piece.position.set(c, 0, c);
+    piece.scale.setScalar(this.game.size / 20);
+    piece.visible = false;
+    this.centerpiece = piece;
+    this.scene.add(piece);
+    this.animated.add(piece);
   }
 
   recolorSea() {
@@ -213,11 +247,13 @@ export class Renderer3D {
     this.canvas.after(this.overlay);
   }
 
+  // Les repères de jeu (sélection, survol, cibles, cases atteignables) se
+  // dessinent par-dessus tout : un bâtiment ou un arbre ne les cache jamais.
   ring(inner, outer, color, opacity) {
     const geo = new THREE.RingGeometry(inner, outer, 4, 1, Math.PI / 4);
     geo.rotateX(-Math.PI / 2);
-    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, fog: false }));
-    m.renderOrder = 2;
+    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, depthTest: false, fog: false }));
+    m.renderOrder = 20;
     m.visible = false;
     return m;
   }
@@ -244,20 +280,22 @@ export class Renderer3D {
   }
 
   drop(group) {
+    this.animated.delete(group);
     for (const e of group.userData.emitters ?? []) this.emitters.delete(e);
     M.disposeGroup(group);
   }
 
   tileKey(t) {
     if (!this.visible(t.x, t.y)) return 'fog';
-    return `${t.terrain}|${t.feature}|${t.resource}|${t.sink}|${t.city != null}`;
+    return `${t.terrain}|${t.feature}|${t.resource}|${t.building}|${t.regrowAt > this.game.turn}|${t.city != null}`;
   }
 
   buildTile(t, i) {
-    const root = tileModel(t, i * 7 + 3);
+    const root = tileModel(t, i * 7 + 3, { spent: t.regrowAt > this.game.turn });
     if (!root) return null;
     const baked = M.bake(root);
     baked.position.set(t.x, 0, t.y);
+    if (baked.userData.anims.length) this.animated.add(baked);
     return baked;
   }
 
@@ -276,7 +314,7 @@ export class Renderer3D {
   syncCities() {
     for (const city of this.game.cities) {
       const vis = this.visible(city.x, city.y);
-      const key = `${vis}|${city.owner}|${city.level}|${city.capital}`;
+      const key = `${vis}|${city.owner}|${city.level}|${city.capital}|${city.fanal}`;
       let rec = this.cityObjs.get(city.id);
       if (rec?.key === key) continue;
       if (rec?.group) this.drop(rec.group);
@@ -291,14 +329,23 @@ export class Renderer3D {
       rec.label.style.display = vis ? '' : 'none';
       if (!vis) continue;
       const f = city.owner != null ? this.game.faction(city.owner) : null;
-      const model = f ? B.city({ level: city.level, capital: city.capital, color: f.color, light: f.light, seed: city.id }) : M.sanctuary();
+      // Chaque culte bâtit dans son propre style ; les ruines neutres n'en ont pas.
+      const opts = { color: f?.color, seed: city.id };
+      const model = city.fanal
+        ? withSkin(f?.id, 'fanal', () => B.fanal({ color: f?.color ?? '#56645f', light: f?.light ?? '#3a4643', seed: city.id }), opts)
+        : f ? withSkin(f.id, 'city', () => B.city({ level: city.level, capital: city.capital, color: f.color, light: f.light, seed: city.id }), opts) : M.sanctuary();
+      // Un ornement propre à la carte autour des cités qui ont grandi.
+      if (f && !city.fanal && city.level >= 2 && this.theme.cityDecor) model.add(this.theme.cityDecor(city.id * 3 + 1));
       rec.group = this.adopt(M.bake(model));
+      if (rec.group.userData.anims.length) this.animated.add(rec.group);
       rec.group.position.set(city.x, 0, city.y);
       const pips = f ? Array.from({ length: city.level + 1 }, (_, i) => `<i class="${i < city.pop ? 'on' : ''}"></i>`).join('') : '';
       rec.label.style.setProperty('--c', f ? f.color : '#2C4A44');
-      rec.label.innerHTML = f
-        ? `<span class="cname"><span class="lv">${city.level}</span><span class="nm">${city.name}</span></span><span class="pips">${pips}</span>`
-        : '<span class="cname"><span class="nm neutral">Sanctuaire</span></span>';
+      rec.label.innerHTML = city.fanal
+        ? `<span class="cname"><span class="nm${f ? '' : ' neutral'}">Fanal</span></span>`
+        : f
+          ? `<span class="cname"><span class="lv">${city.level}</span><span class="nm">${city.name}</span></span><span class="pips">${pips}</span>`
+          : '<span class="cname"><span class="nm neutral">Sanctuaire</span></span>';
       rec.popKey = `${city.pop}`;
     }
   }
@@ -311,7 +358,8 @@ export class Renderer3D {
   buildUnit(u, spent) {
     const f = this.game.faction(u.owner);
     const color = spent ? M.mix(f.color, '#0B1416', 0.6) : f.color;
-    const model = u.vessel ? U.vessel(u.vessel, color, u.id) : U.unit(u.type, color, u.id);
+    const model = withSkin(u.owner, u.vessel ? 'vessel' : 'unit',
+      () => (u.vessel ? U.vessel(u.vessel, color, u.id) : U.unit(u.type, color, u.id)), { color, seed: u.id, type: u.type });
     model.position.set(0, 0, 0);
     const group = this.adopt(M.bake(model), { dim: spent ? 0.2 : 1 });
     group.rotation.order = 'YXZ'; // la bascule d'attaque suit l'orientation de l'unité
@@ -402,7 +450,8 @@ export class Renderer3D {
         rec.plate.classList.toggle('spent', key.endsWith('true'));
         rec.plateKey = plateKey;
       }
-      this.place(rec.plate, vis, gx, y + (u.vessel ? 0.95 : u.type === 'gardien' ? 0.62 : 0.58), gy);
+      const plateY = u.vessel ? 0.95 : u.type === 'tentacule' ? 0.98 : u.type === 'gardien' ? 0.62 : 0.58;
+      this.place(rec.plate, vis, gx, y + plateY, gy);
     }
     for (const [id, rec] of this.unitObjs) {
       if (alive.has(id)) continue;
@@ -459,10 +508,10 @@ export class Renderer3D {
       const accent = this.accent;
       for (const step of h.moves.values()) {
         const t = this.game.tile(step.x, step.y);
-        const dot = new THREE.Mesh(new THREE.CircleGeometry(0.07, 12), new THREE.MeshBasicMaterial({ color: accent, transparent: true, opacity: 0.85, depthWrite: false, fog: false }));
+        const dot = new THREE.Mesh(new THREE.CircleGeometry(0.07, 12), new THREE.MeshBasicMaterial({ color: accent, transparent: true, opacity: 0.9, depthWrite: false, depthTest: false, fog: false }));
         dot.rotation.x = -Math.PI / 2;
         dot.position.set(step.x, this.groundTop(t) + 0.02, step.y);
-        dot.renderOrder = 2;
+        dot.renderOrder = 21;
         this.hlGroup.add(dot);
       }
       for (const u of h.attacks) {
@@ -506,8 +555,29 @@ export class Renderer3D {
     } else if (e.type === 'heal') {
       this.addFloat(e.unit.x, e.unit.y, `+${e.amount}`, '#8fc9a0');
     } else if (e.type === 'harvest') {
-      this.addFloat(e.x, e.y, '+1 fidèle', '#e7e2d6');
+      this.addFloat(e.x, e.y, `+${e.amount} lumière`, '#e7e2d6');
       this.dirty.tiles = true;
+    } else if (e.type === 'build') {
+      this.addFloat(e.x, e.y, e.kind === 'port' ? 'Port bâti' : 'Fanal allumé', '#e7e2d6');
+      this.dirty.tiles = this.dirty.cities = this.dirty.borders = true;
+    } else if (e.type === 'meet') {
+      this.dirty.cities = true;
+    } else if (e.type === 'turnStart') {
+      this.dirty.tiles = true; // jardins et mines qui ont repoussé
+    } else if (e.type === 'krakenWarn') {
+      this.showKrakenWarning(e.zone);
+    } else if (e.type === 'krakenStrike') {
+      this.showKrakenWarning(null);
+      if (e.zone.tiles.some((t) => this.visible(t.x, t.y))) this.playKrakenStrike(e.zone, now);
+      for (const u of e.hit) {
+        this.shakes.set(u.id, this.impactAt);
+        this.plateHold.set(u.id, this.impactAt);
+        this.addFloat(u.x, u.y, `−${e.damage}`, '#e58c7a', this.impactAt - now);
+      }
+    } else if (e.type === 'krakenRise') {
+      this.addFloat(e.unit.x, e.unit.y, 'Tentacule', '#9fc3c9', Math.max(0, this.impactAt - now));
+    } else if (e.type === 'krakenReward') {
+      this.addFloat(e.unit.x, e.unit.y, `+${e.amount} huile`, '#8fc9a0', Math.max(0, this.impactAt - now) + 300);
     } else if (e.type === 'levelup') {
       this.addFloat(e.city.x, e.city.y, `Niveau ${e.city.level}`, '#e7e2d6');
       this.dirty.cities = this.dirty.borders = true;
@@ -517,11 +587,7 @@ export class Renderer3D {
     } else if (e.type === 'train') {
       this.addFloat(e.city.x, e.city.y, 'Nouveau fidèle', '#e7e2d6');
     } else if (e.type === 'upgrade') {
-      this.addFloat(e.unit.x, e.unit.y, 'Navire noir', '#e7e2d6');
-    } else if (e.type === 'tide') {
-      for (const t of e.submerged) this.addFloat(t.x, t.y, 'Englouti', '#9fc3c9');
-      this.dirty.tiles = this.dirty.borders = true;
-      this.recolorSea();
+      this.addFloat(e.unit.x, e.unit.y, VESSELS[e.unit.vessel].name, '#e7e2d6');
     } else if (e.type === 'eliminated') {
       this.dirty.cities = this.dirty.borders = true;
     }
@@ -544,20 +610,55 @@ export class Renderer3D {
     const rec = this.unitObjs.get(a.id);
     if (rec) rec.facing = a.vessel ? Math.atan2(-dir.z, dir.x) : Math.atan2(dir.x, dir.z);
     this.poses.set(a.id, { start: begin, dur: atk.pose.dur, fn: atk.pose.fn, dir });
-    for (const f of atk.fx) {
-      f.start += begin;
-      f.obj.visible = false;
-      this.scene.add(f.obj);
-      if (f.light?.intensity > 0) {
-        f.emitter = {
-          local: new THREE.Vector3(), color: new THREE.Color(f.light.color), intensity: 0,
-          base: f.light.intensity, distance: f.light.distance, obj: f.obj, seed: 0,
-        };
-        this.emitters.add(f.emitter);
-      }
-      this.fx.push(f);
-    }
+    for (const f of atk.fx) this.addFx(f, begin);
     return atk.impact;
+  }
+
+  // Remous annonciateurs : des cercles d'écume qui palpitent sur la zone,
+  // jusqu'à la frappe (`zone` nul pour les effacer).
+  showKrakenWarning(zone) {
+    if (this.krakenWarn) {
+      this.clear(this.krakenWarn);
+      this.krakenWarn.removeFromParent();
+      this.krakenWarn = null;
+    }
+    if (!zone) return;
+    const g = new THREE.Group();
+    for (const t of zone.tiles) {
+      if (!this.visible(t.x, t.y)) continue;
+      const geo = new THREE.RingGeometry(0.2, 0.26, 24);
+      geo.rotateX(-Math.PI / 2);
+      const ring = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: '#9fc3c9', transparent: true, opacity: 0.5, depthWrite: false, fog: false }));
+      ring.position.set(t.x, this.groundTop(t) + 0.03, t.y);
+      ring.userData.phase = Math.random() * Math.PI * 2;
+      ring.renderOrder = 3;
+      g.add(ring);
+    }
+    this.krakenWarn = g;
+    this.scene.add(g);
+  }
+
+  // La frappe : une gerbe d'eau et une onde sur toute la zone.
+  playKrakenStrike(zone, begin) {
+    const center = this.game.tile(zone.x, zone.y);
+    const at = new THREE.Vector3(zone.x, M.WATER_LEVEL, zone.y);
+    const fx = krakenStrikeFx(at, zone.tiles.map((t) => new THREE.Vector3(t.x, this.groundTop(t), t.y)), this.groundTop(center));
+    this.impactAt = begin + fx.impact;
+    for (const f of fx.fx) this.addFx(f, begin);
+  }
+
+  addFx(f, begin) {
+    f.start += begin;
+    f.obj.visible = false;
+    this.scene.add(f.obj);
+    if (f.light?.intensity > 0) {
+      f.emitter = {
+        local: new THREE.Vector3(), color: new THREE.Color(f.light.color), intensity: 0,
+        base: f.light.intensity, distance: f.light.distance, obj: f.obj, seed: 0,
+      };
+      this.emitters.add(f.emitter);
+    }
+    this.fx.push(f);
   }
 
   dropFx(f) {
@@ -634,6 +735,18 @@ export class Renderer3D {
       g.group.scale.setScalar(1 - k * 0.6);
       return true;
     });
+    // Décors animés (spores, voiles, bancs, le Dormeur).
+    for (const g of this.animated) U.animateParts(g, t);
+    if (this.centerpiece && !this.centerpiece.visible) {
+      const c = Math.round((this.game.size - 1) / 2);
+      this.centerpiece.visible = this.visible(c, c) || this.visible(c - 2, c) || this.visible(c + 2, c) || this.visible(c, c - 2) || this.visible(c, c + 2);
+    }
+    // Remous du Kraken : les cercles s'élargissent et palpitent.
+    for (const ring of this.krakenWarn?.children ?? []) {
+      const k = (t * 0.8 + ring.userData.phase) % 1;
+      ring.scale.setScalar(0.6 + k * 1.2);
+      ring.material.opacity = 0.55 * (1 - k);
+    }
     // Effets d'attaque.
     this.fx = this.fx.filter((f) => {
       const k = (now - f.start) / f.dur;

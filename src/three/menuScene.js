@@ -1,5 +1,5 @@
 // Scène 3D du menu de départ : une île de basalte coiffée d'un phare dont le
-// faisceau balaie l'horizon, une chapelle et un village éclairés, la lune,
+// faisceau balaie l'horizon, une halle de guet et un village éclairés, la lune,
 // des nappes de brume et une barque qui passe. Caméra en perspective,
 // cadrée pour que l'île reste à droite et laisse la place au menu.
 import * as THREE from 'three';
@@ -258,10 +258,10 @@ export function createMenuScene(canvas, { water } = {}) {
     if (h > summit.h || (h === summit.h && centre < summit.centre)) summit = { x, z, h, centre };
   }
   // Emplacements réservés aux bâtiments.
-  const chapelAt = { x: 14, z: 5 };
+  const hallAt = { x: 14, z: 5 };
   const keeperAt = [[1, 0], [0, 1], [-1, 0], [0, -1]].map(([dx, dz]) => ({ x: summit.x + dx, z: summit.z + dz }))
     .find((p) => heights.get(`${p.x},${p.z}`) === summit.h);
-  const reserved = new Set([`${chapelAt.x},${chapelAt.z}`, `${summit.x},${summit.z}`, keeperAt && `${keeperAt.x},${keeperAt.z}`]);
+  const reserved = new Set([`${hallAt.x},${hallAt.z}`, `${summit.x},${summit.z}`, keeperAt && `${keeperAt.x},${keeperAt.z}`]);
 
   let seed = 11;
   for (const [key, h] of heights) {
@@ -293,16 +293,16 @@ export function createMenuScene(canvas, { water } = {}) {
     }
   }
 
-  // Phare au sommet, chapelle sur la pente, maison du gardien à côté du phare.
+  // Phare au sommet, halle de guet sur la pente, maison du gardien à côté du phare.
   const lighthouse = M.tower(LIGHT);
   lighthouse.scale.setScalar(2.4);
   lighthouse.position.set(summit.x, topOf(summit.x, summit.z), summit.z);
   scene.add(lighthouse);
-  const chapel = B.chapel(LIGHT, 5);
-  chapel.scale.setScalar(1.6);
-  chapel.rotation.y = Math.PI * 0.75;
-  chapel.position.set(chapelAt.x, topOf(chapelAt.x, chapelAt.z), chapelAt.z);
-  scene.add(chapel);
+  const hall = B.hall(LIGHT, 5);
+  hall.scale.setScalar(1.6);
+  hall.rotation.y = Math.PI * 0.75;
+  hall.position.set(hallAt.x, topOf(hallAt.x, hallAt.z), hallAt.z);
+  scene.add(hall);
   if (keeperAt) {
     const keeper = B.tallHouse(AMBER, 9);
     keeper.scale.setScalar(1.7);
@@ -313,9 +313,9 @@ export function createMenuScene(canvas, { water } = {}) {
     lamp.position.set((keeperAt.x + summit.x) / 2 + 0.3, topOf(keeperAt.x, keeperAt.z), (keeperAt.z + summit.z) / 2 + 0.3);
     scene.add(lamp);
   }
-  const chapelLight = new THREE.PointLight(LIGHT, 2.5, 4, 1.8);
-  chapelLight.position.set(chapelAt.x, topOf(chapelAt.x, chapelAt.z) + 0.5, chapelAt.z + 0.6);
-  scene.add(chapelLight);
+  const hallLight = new THREE.PointLight(LIGHT, 2.5, 4, 1.8);
+  hallLight.position.set(hallAt.x, topOf(hallAt.x, hallAt.z) + 0.5, hallAt.z + 0.6);
+  scene.add(hallLight);
 
   scene.traverse((o) => {
     if (o.isMesh && !o.material.transparent) {

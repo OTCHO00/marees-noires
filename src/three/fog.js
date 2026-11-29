@@ -23,6 +23,8 @@ const fragment = /* glsl */ `
   uniform float uTime;
   uniform float uLayer;
   uniform float uGrid;
+  uniform vec3 uDeep;
+  uniform vec3 uPale;
   uniform vec3 uLightPos[${MAX_LIGHTS}];
   uniform vec3 uLightCol[${MAX_LIGHTS}];
   varying vec2 vUv;
@@ -53,8 +55,8 @@ const fragment = /* glsl */ `
     vec2 warp = (vec2(fbm(p * 0.9 + t * 0.06), fbm(p * 0.9 + 9.3 - t * 0.05)) - 0.5) * (1.1 / uGrid);
     float hidden = 1.0 - texture2D(uVis, vUv + warp).r;
 
-    vec3 deep = vec3(0.016, 0.034, 0.038);
-    vec3 pale = vec3(0.21, 0.29, 0.285);
+    vec3 deep = uDeep;
+    vec3 pale = uPale;
 
     // Lueur des lanternes voisines sur la brume.
     vec3 glow = vec3(0.0);
@@ -84,7 +86,8 @@ const fragment = /* glsl */ `
   }
 `;
 
-export function createFog(size) {
+// `palette` : [sombre, pâle] en sRGB, la teinte de la brume selon la carte.
+export function createFog(size, { palette = ['#223437', '#7e9391'] } = {}) {
   const N = size + PAD * 2;
   const data = new Uint8Array(N * N * 4);
   const tex = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
@@ -100,6 +103,8 @@ export function createFog(size) {
     uVis: { value: tex },
     uTime: { value: 0 },
     uGrid: { value: N },
+    uDeep: { value: new THREE.Color(palette[0]) },
+    uPale: { value: new THREE.Color(palette[1]) },
     uLightPos: { value: Array.from({ length: MAX_LIGHTS }, () => new THREE.Vector3()) },
     uLightCol: { value: Array.from({ length: MAX_LIGHTS }, () => new THREE.Color(0, 0, 0)) },
   };

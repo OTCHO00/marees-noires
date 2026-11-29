@@ -4,18 +4,28 @@
 //   Acolyte    — tête-méduse          Guetteur — vigie sur échasses
 //   Harponneur — masque de baleine    Gardien  — masse aux mille yeux
 //   Mortier    — gueule-canon         Barque   — esquif de roseaux
-//   Navire noir — vaisseau-squelette
+//   Navire noir — vaisseau-squelette  Nef abyssale — navire après sa seconde mue
+//   Tentacule  — bras du Kraken
 // Les unités regardent vers +z (vers la caméra) ; les navires avancent vers +x.
 import * as THREE from 'three';
 import {
   C, WATER_LEVEL, mat, glowMat, jitter, mesh, tube, lantern, hull, hoodedFigure, baseRing, tatteredSail, rng, mix,
 } from './models.js';
 
-const BONE = '#d8cfb6';
-const BONE_DARK = '#b8ae94';
-const FLESH = '#1e2a28';
-const FLESH_DARK = '#121a19';
-const ROBE = '#1a2321';
+// Palette des fidèles. Le style de chaque culte (skins.js) la remplace le
+// temps de construire un modèle.
+export const K = {
+  bone: '#d8cfb6',
+  boneDark: '#b8ae94',
+  flesh: '#1e2a28',
+  fleshDark: '#121a19',
+  robe: '#1a2321',
+  coat: '#26302e', // manteau du guetteur
+  hide: '#2c3a2e', // corps du harponneur
+  sail: '#6b5a4a', // voiles de peau
+  sailDark: '#4e3f36',
+  accent: '#6e3329', // écharpe
+};
 
 function light(color, intensity, distance, x, y, z) {
   const l = new THREE.PointLight(color, intensity, distance, 1.8);
@@ -40,8 +50,8 @@ function jellyMat(color) {
 
 function acolyte(color, glow) {
   const g = new THREE.Group();
-  g.add(mesh(jitter(new THREE.ConeGeometry(0.1, 0.32, 8, 3), 0.008, 3), mat(ROBE), 0, 0.16, 0));
-  g.add(mesh(new THREE.SphereGeometry(0.075, 8, 6), mat(ROBE), 0, 0.29, 0));
+  g.add(mesh(jitter(new THREE.ConeGeometry(0.1, 0.32, 8, 3), 0.008, 3), mat(K.robe), 0, 0.16, 0));
+  g.add(mesh(new THREE.SphereGeometry(0.075, 8, 6), mat(K.robe), 0, 0.29, 0));
   g.add(mesh(new THREE.SphereGeometry(0.03, 6, 4), mat('#2a3532'), -0.025, 0.19, 0.075));
   g.add(mesh(new THREE.SphereGeometry(0.03, 6, 4), mat('#222c2a'), 0.025, 0.19, 0.078));
   // Cloche de méduse à la place de la tête.
@@ -79,17 +89,17 @@ function guetteur(color, glow) {
     stilt.rotation.z = sx * 0.05;
     g.add(stilt);
     g.add(mesh(new THREE.BoxGeometry(0.05, 0.015, 0.06), mat(C.woodDark), sx * 0.05, 0.008, 0.01));
-    g.add(mesh(new THREE.BoxGeometry(0.035, 0.12, 0.035), mat(ROBE), sx * 0.035, 0.44, 0));
+    g.add(mesh(new THREE.BoxGeometry(0.035, 0.12, 0.035), mat(K.robe), sx * 0.035, 0.44, 0));
   }
   g.add(mesh(new THREE.BoxGeometry(0.11, 0.015, 0.015), mat(C.woodDark), 0, 0.22, 0));
   // Manteau court et écharpe qui flotte.
-  g.add(mesh(jitter(new THREE.CylinderGeometry(0.065, 0.09, 0.22, 7, 2), 0.006, 5), mat('#26302e'), 0, 0.6, 0));
+  g.add(mesh(jitter(new THREE.CylinderGeometry(0.065, 0.09, 0.22, 7, 2), 0.006, 5), mat(K.coat), 0, 0.6, 0));
   const scarf = anim(new THREE.Group(), { kind: 'flutter', speed: 3.2, amp: 0.35 });
   scarf.position.set(0, 0.7, -0.03);
-  scarf.add(tube([[0, 0, 0], [-0.08, 0, -0.07], [-0.16, -0.06, -0.09], [-0.22, -0.1, -0.05]], 0.014, '#6e3329', 10));
+  scarf.add(tube([[0, 0, 0], [-0.08, 0, -0.07], [-0.16, -0.06, -0.09], [-0.22, -0.1, -0.05]], 0.014, K.accent, 10));
   g.add(scarf);
-  g.add(tube([[0.06, 0.68, 0], [0.12, 0.6, 0.06], [0.13, 0.52, 0.1]], 0.016, ROBE, 6));
-  g.add(tube([[-0.06, 0.68, 0], [-0.1, 0.6, 0.04]], 0.016, '#26302e', 4));
+  g.add(tube([[0.06, 0.68, 0], [0.12, 0.6, 0.06], [0.13, 0.52, 0.1]], 0.016, K.robe, 6));
+  g.add(tube([[-0.06, 0.68, 0], [-0.1, 0.6, 0.04]], 0.016, K.coat, 4));
   const spyglass = mesh(new THREE.CylinderGeometry(0.012, 0.016, 0.1, 6), mat('#8f9a94', { metalness: 0.5, roughness: 0.4 }), 0.14, 0.52, 0.14);
   spyglass.rotation.x = Math.PI / 2.4;
   g.add(spyglass);
@@ -112,7 +122,7 @@ function guetteur(color, glow) {
 function harponneur(color, glow) {
   // Lente respiration d'un corps massif.
   const g = anim(new THREE.Group(), { kind: 'teeter', speed: 0.9, amp: 0.012 });
-  g.add(mesh(jitter(new THREE.CylinderGeometry(0.095, 0.13, 0.3, 7, 2), 0.008, 7), mat('#2c3a2e'), 0, 0.15, 0));
+  g.add(mesh(jitter(new THREE.CylinderGeometry(0.095, 0.13, 0.3, 7, 2), 0.008, 7), mat(K.hide), 0, 0.15, 0));
   g.add(mesh(new THREE.BoxGeometry(0.24, 0.035, 0.13), mat('#6b5a3a'), 0, 0.3, 0));
   const chain = mesh(new THREE.TorusGeometry(0.045, 0.01, 4, 12), mat('#8f9a94', { metalness: 0.5, roughness: 0.45 }), -0.12, 0.16, 0.02);
   chain.rotation.y = Math.PI / 2;
@@ -120,15 +130,15 @@ function harponneur(color, glow) {
   // Crâne de baleine en guise de masque.
   const skull = new THREE.SphereGeometry(0.075, 10, 8);
   skull.scale(1, 1, 1.25);
-  g.add(mesh(skull, mat(BONE), 0, 0.37, 0.01));
+  g.add(mesh(skull, mat(K.bone), 0, 0.37, 0.01));
   const snout = new THREE.ConeGeometry(0.045, 0.16, 6);
   snout.rotateX(Math.PI / 2);
-  g.add(mesh(snout, mat(BONE_DARK), 0, 0.34, 0.15));
+  g.add(mesh(snout, mat(K.boneDark), 0, 0.34, 0.15));
   for (const dx of [-0.04, 0.04]) g.add(mesh(new THREE.SphereGeometry(0.016, 6, 4), glowMat(glow, 2), dx, 0.38, 0.075));
   for (let i = 0; i < 4; i++) {
     const tooth = new THREE.ConeGeometry(0.006, 0.02, 3);
     tooth.rotateX(Math.PI);
-    g.add(mesh(tooth, mat(BONE), -0.024 + i * 0.016, 0.31, 0.12 + i * 0.01));
+    g.add(mesh(tooth, mat(K.bone), -0.024 + i * 0.016, 0.31, 0.12 + i * 0.01));
   }
   // Harpon géant en travers.
   const shaft = mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.78, 5), mat('#3a2a1c'), 0.04, 0.38, 0.06);
@@ -157,14 +167,14 @@ function gardien(color, glow, seed) {
   const radii = new THREE.Vector3(0.24, 0.17, 0.2);
   const body = jitter(new THREE.SphereGeometry(1, 14, 10), 0.12, seed);
   body.scale(radii.x, radii.y, radii.z);
-  g.add(anim(mesh(body, mat(FLESH), center.x, center.y, center.z), { kind: 'breathe', speed: 1.1, amp: 0.05 }));
+  g.add(anim(mesh(body, mat(K.flesh), center.x, center.y, center.z), { kind: 'breathe', speed: 1.1, amp: 0.05 }));
   for (const [x, y, z, s] of [[-0.18, 0.08, 0.06, 0.1], [0.17, 0.07, -0.04, 0.11], [0.06, 0.27, -0.08, 0.1], [-0.1, 0.24, 0.02, 0.08]]) {
-    g.add(mesh(jitter(new THREE.SphereGeometry(s, 9, 7), s * 0.2, seed + x * 10), mat(r() > 0.5 ? FLESH : FLESH_DARK), x, y, z));
+    g.add(mesh(jitter(new THREE.SphereGeometry(s, 9, 7), s * 0.2, seed + x * 10), mat(r() > 0.5 ? K.flesh : K.fleshDark), x, y, z));
   }
   // Pseudopodes et débris pris dans la masse.
   for (const [at, pts, rad, col] of [
-    [[-0.2, 0.18, 0.02], [[0, 0, 0], [-0.12, 0.08, 0.02], [-0.16, 0.18, -0.02], [-0.13, 0.24, -0.06]], 0.022, FLESH],
-    [[0.18, 0.2, -0.05], [[0, 0, 0], [0.1, 0.1, -0.05], [0.12, 0.18, -0.13]], 0.02, FLESH_DARK],
+    [[-0.2, 0.18, 0.02], [[0, 0, 0], [-0.12, 0.08, 0.02], [-0.16, 0.18, -0.02], [-0.13, 0.24, -0.06]], 0.022, K.flesh],
+    [[0.18, 0.2, -0.05], [[0, 0, 0], [0.1, 0.1, -0.05], [0.12, 0.18, -0.13]], 0.02, K.fleshDark],
   ]) {
     const pod = anim(new THREE.Group(), { kind: 'sway', speed: 0.9 + r(), amp: 0.2 });
     pod.position.set(...at);
@@ -174,7 +184,7 @@ function gardien(color, glow, seed) {
   const mast = mesh(new THREE.CylinderGeometry(0.012, 0.016, 0.3, 5), mat(C.woodDark), -0.06, 0.34, -0.1);
   mast.rotation.set(-0.4, 0, 0.5);
   g.add(mast);
-  g.add(tube([[0.12, 0.05, 0.16], [0.17, 0.06, 0.22], [0.2, 0.02, 0.26]], 0.012, BONE, 5));
+  g.add(tube([[0.12, 0.05, 0.16], [0.17, 0.06, 0.22], [0.2, 0.02, 0.26]], 0.012, K.bone, 5));
   // Les yeux, posés à la surface, surtout vers l'avant.
   const pupil = mat('#050909');
   for (let i = 0; i < 14; i++) {
@@ -204,13 +214,13 @@ function mortier(color, glow) {
   // Bête des grands fonds, gueule béante vers l'avant.
   const head = jitter(new THREE.SphereGeometry(1, 14, 10), 0.08, 9);
   head.scale(0.17, 0.15, 0.22);
-  g.add(mesh(head, mat(FLESH), 0, 0.22, -0.02));
+  g.add(mesh(head, mat(K.flesh), 0, 0.22, -0.02));
   // Mâchoire inférieure qui s'ouvre et se referme lentement.
   const jaw = anim(new THREE.Group(), { kind: 'jaw', speed: 0.8, amp: 0.2 });
   jaw.position.set(0, 0.15, -0.12);
   const jawGeo = jitter(new THREE.SphereGeometry(1, 12, 8, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), 0.05, 10);
   jawGeo.scale(0.16, 0.08, 0.2);
-  jaw.add(mesh(jawGeo, mat(FLESH_DARK), 0, -0.02, 0.16));
+  jaw.add(mesh(jawGeo, mat(K.fleshDark), 0, -0.02, 0.16));
   g.add(jaw);
   const maw = new THREE.SphereGeometry(1, 12, 8);
   maw.scale(0.11, 0.07, 0.04);
@@ -218,16 +228,16 @@ function mortier(color, glow) {
   for (let i = 0; i < 7; i++) {
     const a = -0.9 + (i / 6) * 1.8;
     const up = new THREE.ConeGeometry(0.008, 0.04, 3);
-    jaw.add(mesh(up, mat(BONE), Math.sin(a) * 0.1, -0.02, 0.29 + Math.cos(a) * 0.03));
+    jaw.add(mesh(up, mat(K.bone), Math.sin(a) * 0.1, -0.02, 0.29 + Math.cos(a) * 0.03));
     const down = new THREE.ConeGeometry(0.009, 0.045, 3);
     down.rotateX(Math.PI);
-    g.add(mesh(down, mat(BONE), Math.sin(a) * 0.1, 0.21, 0.18 + Math.cos(a) * 0.03));
+    g.add(mesh(down, mat(K.bone), Math.sin(a) * 0.1, 0.21, 0.18 + Math.cos(a) * 0.03));
   }
   for (const sx of [-1, 1]) g.add(mesh(new THREE.SphereGeometry(0.018, 6, 4), glowMat(glow, 3), sx * 0.12, 0.26, 0.09));
   // Leurre lumineux au bout d'une tige.
   const lure = anim(new THREE.Group(), { kind: 'sway', speed: 1.3, amp: 0.12 });
   lure.position.set(0, 0.34, -0.06);
-  lure.add(tube([[0, 0, 0], [0, 0.14, 0.06], [0, 0.16, 0.2], [0, 0.1, 0.3]], 0.01, FLESH, 10));
+  lure.add(tube([[0, 0, 0], [0, 0.14, 0.06], [0, 0.16, 0.2], [0, 0.1, 0.3]], 0.01, K.flesh, 10));
   lure.add(mesh(new THREE.SphereGeometry(0.035, 10, 8), glowMat(glow, 5), 0, 0.08, 0.31));
   g.add(lure);
   // Chaînes et dompteur.
@@ -266,7 +276,7 @@ function barque(color, glow) {
   // Figure de proue en crâne de poisson et lanterne.
   const skull = new THREE.ConeGeometry(0.035, 0.1, 5);
   skull.rotateZ(-Math.PI / 2);
-  g.add(mesh(skull, mat(BONE), 0.35, 0.18, 0));
+  g.add(mesh(skull, mat(K.bone), 0.35, 0.18, 0));
   g.add(mesh(new THREE.SphereGeometry(0.008, 4, 3), mat('#050909'), 0.33, 0.195, 0.024));
   const l = lantern(glow, 1.6);
   l.position.set(0.36, 0.09, 0);
@@ -297,23 +307,23 @@ function navire(color, glow, seed) {
     const rib = new THREE.TorusGeometry(0.15, 0.011, 4, 10, Math.PI);
     rib.rotateX(Math.PI);
     rib.rotateY(Math.PI / 2);
-    g.add(mesh(rib, mat(BONE), x, 0.2, 0));
+    g.add(mesh(rib, mat(K.bone), x, 0.2, 0));
   }
   for (const z of [-0.15, 0.15]) {
-    g.add(tube([[-0.36, 0.22, z * 0.9], [0, 0.21, z], [0.34, 0.22, z * 0.9]], 0.013, BONE_DARK, 10));
+    g.add(tube([[-0.36, 0.22, z * 0.9], [0, 0.21, z], [0.34, 0.22, z * 0.9]], 0.013, K.boneDark, 10));
   }
   // Mâchoire en proue.
   const jaw = new THREE.ConeGeometry(0.06, 0.24, 5);
   jaw.rotateZ(-Math.PI / 2);
-  g.add(mesh(jaw, mat(BONE), 0.48, 0.18, 0));
+  g.add(mesh(jaw, mat(K.bone), 0.48, 0.18, 0));
   const lower = new THREE.ConeGeometry(0.04, 0.18, 5);
   lower.rotateZ(-Math.PI / 2 + 0.25);
-  g.add(mesh(lower, mat(BONE_DARK), 0.44, 0.1, 0));
+  g.add(mesh(lower, mat(K.boneDark), 0.44, 0.1, 0));
   // Mâts d'os et voiles de peau.
   for (const [x, h] of [[-0.1, 0.72], [0.16, 0.58]]) {
-    g.add(mesh(new THREE.CylinderGeometry(0.011, 0.015, h, 5), mat(BONE_DARK), x, 0.14 + h / 2, 0));
+    g.add(mesh(new THREE.CylinderGeometry(0.011, 0.015, h, 5), mat(K.boneDark), x, 0.14 + h / 2, 0));
     const sail = tatteredSail(0.24, h * 0.5, seed + x * 7);
-    sail.material = mat('#6b5a4a', { side: THREE.DoubleSide });
+    sail.material = mat(K.sail, { side: THREE.DoubleSide });
     sail.rotation.y = Math.PI / 2;
     sail.position.set(x + 0.02, 0.16 + h * 0.55, 0);
     g.add(anim(sail, { kind: 'flutter', speed: 1.4, amp: 0.08 }));
@@ -325,9 +335,95 @@ function navire(color, glow, seed) {
   return g;
 }
 
+// ---------- Nef abyssale : le navire noir après sa seconde mue ----------
+
+function nef(color, glow, seed) {
+  const g = new THREE.Group();
+  // Une coque plus longue, noire, cerclée de fer.
+  const dark = hull(0.92, 0.26, 0.13);
+  dark.material = mat('#0e0c0c');
+  g.add(dark);
+  for (const z of [-0.14, 0.14]) g.add(tube([[-0.44, 0.15, z], [0, 0.14, z * 1.1], [0.42, 0.16, z]], 0.012, '#3a3f42', 10));
+  // Une échine de piques d'os sur toute la longueur.
+  for (let i = 0; i < 9; i++) {
+    const x = -0.38 + i * 0.095;
+    const spike = new THREE.ConeGeometry(0.018, 0.12 + (i % 3) * 0.04, 4);
+    for (const z of [-0.13, 0.13]) {
+      const m = mesh(spike, mat(K.bone), x, 0.22, z);
+      m.rotation.x = z > 0 ? 0.5 : -0.5;
+      g.add(m);
+    }
+  }
+  // Figure de proue : un crâne de léviathan à l'œil unique, luisant.
+  const skull = new THREE.SphereGeometry(0.09, 10, 8);
+  skull.scale(1.5, 0.8, 0.9);
+  g.add(mesh(skull, mat(K.bone), 0.52, 0.2, 0));
+  const fang = new THREE.ConeGeometry(0.05, 0.22, 5);
+  fang.rotateZ(-Math.PI / 2 + 0.2);
+  g.add(mesh(fang, mat(K.boneDark), 0.62, 0.12, 0));
+  g.add(anim(mesh(new THREE.SphereGeometry(0.034, 10, 8), glowMat(glow, 5), 0.6, 0.24, 0), { kind: 'breathe', speed: 2, amp: 0.15 }));
+  // Trois mâts et des voiles de peau.
+  for (const [x, h] of [[-0.26, 0.66], [0.0, 0.86], [0.24, 0.6]]) {
+    g.add(mesh(new THREE.CylinderGeometry(0.012, 0.017, h, 5), mat(K.boneDark), x, 0.16 + h / 2, 0));
+    const sail = tatteredSail(0.28, h * 0.5, seed + x * 11);
+    sail.material = mat(K.sailDark, { side: THREE.DoubleSide });
+    sail.rotation.y = Math.PI / 2;
+    sail.position.set(x + 0.02, 0.18 + h * 0.55, 0);
+    g.add(anim(sail, { kind: 'flutter', speed: 1.2, amp: 0.1 }));
+  }
+  // Lanternes le long du bastingage.
+  for (const x of [-0.32, -0.1, 0.12, 0.32]) {
+    for (const z of [-0.15, 0.15]) g.add(mesh(new THREE.BoxGeometry(0.03, 0.035, 0.03), glowMat(glow, 4), x, 0.19, z));
+  }
+  g.add(light(color, 2.6, 3, 0, 0.25, 0));
+  g.add(light(glow, 1.6, 2, 0.55, 0.25, 0));
+  return g;
+}
+
+// ---------- Tentacule du Kraken ----------
+
+function tentacule(seed) {
+  const r = rng(seed * 3 + 2);
+  const g = new THREE.Group();
+  const skin = '#3f5653';
+  const belly = '#a99a86';
+  // Un anneau d'écume à la base (le rendu pose le modèle à fleur d'eau).
+  const foam = new THREE.TorusGeometry(0.2, 0.035, 5, 18);
+  foam.rotateX(Math.PI / 2);
+  g.add(mesh(foam, mat('#9fb7b2', { roughness: 0.5 }), 0, 0.01, 0));
+  // Le bras : une courbe qui se dresse puis s'enroule, et ondule.
+  const arm = anim(new THREE.Group(), { kind: 'sway', speed: 0.9 + r() * 0.4, amp: 0.16 });
+  const pts = [[0, 0, 0], [0.05, 0.25, 0.02], [0.02, 0.5, 0.06], [-0.08, 0.7, 0.04], [-0.16, 0.78, -0.04], [-0.2, 0.72, -0.1], [-0.16, 0.64, -0.12]];
+  const curve = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)));
+  // Un tube qui s'effile vers la pointe.
+  const segs = 40;
+  const geo = new THREE.TubeGeometry(curve, segs, 0.07, 8, false);
+  const pos = geo.attributes.position;
+  const center = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    const ring = Math.floor(i / 9);
+    const t = ring / segs;
+    curve.getPointAt(Math.min(1, t), center);
+    const v = new THREE.Vector3().fromBufferAttribute(pos, i).sub(center).multiplyScalar(1 - t * 0.82);
+    pos.setXYZ(i, center.x + v.x, center.y + v.y, center.z + v.z);
+  }
+  geo.computeVertexNormals();
+  arm.add(mesh(geo, mat(skin, { roughness: 0.45 })));
+  // Ventouses pâles le long de la face intérieure.
+  for (let i = 1; i < 12; i++) {
+    const t = i / 13;
+    const p = curve.getPointAt(t);
+    const s = 0.024 * (1 - t * 0.7);
+    arm.add(mesh(new THREE.SphereGeometry(s, 6, 4), mat(belly), p.x + 0.05 * (1 - t), p.y, p.z + 0.04 * (1 - t)));
+  }
+  g.add(arm);
+  return g;
+}
+
 const LAND = { acolyte, guetteur, harponneur, gardien, mortier };
 
 export function unit(type, color, seed = 1) {
+  if (type === 'tentacule') return tentacule(seed);
   const glow = mix(color, '#ffffff', 0.3);
   const g = new THREE.Group();
   g.add(baseRing(color));
@@ -338,7 +434,7 @@ export function unit(type, color, seed = 1) {
 export function vessel(kind, color, seed = 1) {
   const glow = mix(color, '#ffffff', 0.3);
   const g = new THREE.Group();
-  g.add(kind === 'navire' ? navire(color, glow, seed) : barque(color, glow));
+  g.add(kind === 'nef' ? nef(color, glow, seed) : kind === 'navire' ? navire(color, glow, seed) : barque(color, glow));
   g.position.y = WATER_LEVEL - 0.02;
   g.userData.bob = seed;
   return g;
@@ -363,6 +459,8 @@ export function animateParts(group, t, moving = false) {
       obj.rotation.z = base.r.z + Math.sin(t * a.speed * (moving ? 5 : 1) + a.phase) * amp;
     } else if (a.kind === 'flutter') {
       obj.rotation.y = base.r.y + Math.sin(w) * a.amp;
+    } else if (a.kind === 'spin') {
+      obj.rotation.y = base.r.y + t * a.speed;
     } else if (a.kind === 'jaw') {
       obj.rotation.x = base.r.x - (0.5 + 0.5 * Math.sin(w)) * a.amp;
     }

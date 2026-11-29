@@ -1,25 +1,26 @@
 // IA des factions adverses. C'est un générateur : chaque `yield` correspond à
 // une action, ce qui permet au rendu d'animer le tour de l'IA pas à pas.
 import { chebyshev } from './map.js';
-import { UNITS } from './data.js';
+import { UNITS, RESOURCES } from './data.js';
 
 const RESEARCH_ORDER = [
-  'plongee', 'pillage', 'navigation', 'harpons', 'liturgie', 'rites', 'guet', 'abysses', 'archeologie',
-  'processions', 'phares', 'mortiers', 'navires', 'chant', 'digues', 'sourdes', 'sacrifice', 'leviathan', 'oeil', 'eveil',
+  'cultures', 'navigation', 'harpons', 'cordees', 'peche', 'liturgie', 'rites', 'guet', 'pillage', 'fanaux',
+  'processions', 'mortiers', 'navires', 'archeologie', 'chant', 'sourdes', 'sacrifice', 'nefs', 'oeil', 'eveil',
 ];
 
 export function* aiTurn(game) {
   const f = game.current;
 
-  // 1. Croissance : récolter tout ce qui est récoltable.
-  for (const t of game.tiles) {
-    if (t.owner === f.id && t.resource && !game.harvestError(t.x, t.y)) {
-      game.harvest(t.x, t.y);
-      yield { type: 'harvest', x: t.x, y: t.y };
+  // 1. Un port dès que la mer est accessible.
+  if (!game.tiles.some((t) => game.isPortOf(t, f.id))) {
+    const spot = game.tiles.find((t) => t.owner === f.id && !game.portError(t.x, t.y));
+    if (spot) {
+      game.buildPort(spot.x, spot.y);
+      yield { type: 'build', x: spot.x, y: spot.y };
     }
   }
 
-  // 2. Unités : capturer, attaquer, avancer, attaquer.
+  // 2. Unités : capturer, attaquer, récolter, élever un fanal, avancer, attaquer.
   for (const u of [...game.unitsOf(f.id)]) {
     if (!game.units.includes(u) || game.result) continue;
     if (game.canCapture(u)) {
@@ -29,6 +30,16 @@ export function* aiTurn(game) {
     }
     if (tryAttack(game, u)) {
       yield { type: 'attack', unit: u };
+      continue;
+    }
+    if (!game.harvestError(u)) {
+      game.harvest(u);
+      yield { type: 'harvest', unit: u };
+      continue;
+    }
+    if (!game.fanalError(u) && f.stars >= 10 && game.rng.chance(0.5)) {
+      game.buildFanal(u);
+      yield { type: 'build', unit: u };
       continue;
     }
     const s = game.stats(u);
@@ -46,7 +57,7 @@ export function* aiTurn(game) {
     if (game.units.includes(u) && tryAttack(game, u)) yield { type: 'attack', unit: u };
   }
 
-  // 3. Navires : passer aux navires quand c'est possible.
+  // 3. Bateaux : monter en rang quand ils sont au port.
   for (const u of game.unitsOf(f.id)) {
     if (!game.upgradeError(u)) {
       game.upgradeShip(u);
@@ -110,7 +121,13 @@ function chooseDestination(game, u) {
   const enemies = game.units.filter((o) => o.owner !== fid && game.unitVisibleTo(fid, o));
   const ownCities = game.citiesOf(fid);
   const raiders = enemies.filter((e) => ownCities.some((c) => chebyshev(c, e) <= 2));
-  targets = [...targets, ...raiders];
+  // Une troupe sur deux va d'abord récolter ce qui est mûr dans le territoire.
+  const crops = game.tiles.filter((t) => t.owner === fid && t.resource && t.regrowAt <= game.turn
+    && !!RESOURCES[t.resource].water === !!u.vessel
+    && (!RESOURCES[t.resource].tech || game.hasTech(fid, RESOURCES[t.resource].tech))
+    && !game.unitAt(t.x, t.y));
+  if (!raiders.length && crops.length && u.id % 2 === 0) targets = crops;
+  else targets = [...targets, ...raiders];
   if (!targets.length) targets = enemies;
   let field = distanceField(game, u, targets);
   const here = field[u.y * game.size + u.x];
@@ -137,12 +154,11 @@ function distanceField(game, u, targets) {
   const n = game.size * game.size;
   const dist = new Array(n).fill(Infinity);
   const sail = game.hasTech(u.owner, 'navigation') || !!u.vessel;
-  const deep = game.hasTech(u.owner, 'abysses') || u.vessel === 'navire';
-  const passable = (t) => t.terrain === 'land' || (sail && (t.terrain === 'shallow' || deep));
-  const isPort = (t) => t.city != null && game.city(t.city).owner === u.owner;
+  const deep = u.vessel === 'navire' || u.vessel === 'nef';
+  const passable = (t) => (t.terrain === 'land' && game.canClimb(u, t)) || (sail && (t.terrain === 'shallow' || deep));
   const allowed = (a, b) => {
     if (!passable(a) || !passable(b)) return false;
-    if (a.terrain === 'land' && b.terrain !== 'land') return isPort(a);
+    if (a.terrain === 'land' && b.terrain !== 'land') return game.isPortOf(b, u.owner);
     return true;
   };
   const queue = [];

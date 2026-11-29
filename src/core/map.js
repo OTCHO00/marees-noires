@@ -1,5 +1,5 @@
-// Génération procédurale d'un archipel : îles, récifs, forêts de palmiers,
-// montagnes, ressources, capitales des factions et repaires neutres.
+// Génération procédurale d'un archipel : îles, hauts-fonds, mangroves,
+// falaises, ressources, capitales des cultes et sanctuaires neutres.
 import { createRng } from './rng.js';
 
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -24,7 +24,39 @@ function valueNoise(size, cell, rng) {
 
 export const chebyshev = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
 
-export function generateMap({ size = 16, factions = 2, seed = Date.now(), landRatio = 0.44 } = {}) {
+// Cinq visages de l'archipel. Chaque type donne une part de terre et une
+// fonction de relief (plus c'est haut, plus c'est de la terre) ; `features`
+// règle la part de mangroves et de falaises.
+export const MAP_TYPES = {
+  archipel: {
+    name: 'L’Archipel', desc: 'Des îles moyennes séparées par des bras de mer.',
+    land: 0.44, features: [0.24, 0.12],
+    relief: ({ big, small, edge }) => 0.65 * big + 0.35 * small - Math.max(0, 2 - edge) * 0.18,
+  },
+  continent: {
+    name: 'La Terre des Anciens', desc: 'Un seul grand continent, des lacs noirs et quelques îlots.',
+    land: 0.58, features: [0.2, 0.16],
+    relief: ({ big, small, radial }) => 1.25 * (1 - radial) + 0.45 * big + 0.2 * small,
+  },
+  atolls: {
+    name: 'Les Atolls', desc: 'Des anneaux de terre autour de lagons peu profonds.',
+    land: 0.3, features: [0.3, 0.06],
+    relief: ({ small, rings, edge }) => rings + 0.15 * small - Math.max(0, 2 - edge) * 0.3,
+  },
+  recifs: {
+    name: 'Les Mille Récifs', desc: 'Une poussière d’îlots : sans bateau, on ne va nulle part.',
+    land: 0.25, features: [0.18, 0.1],
+    relief: ({ tiny, small, edge }) => 0.85 * tiny + 0.15 * small - Math.max(0, 2 - edge) * 0.25,
+  },
+  cratere: {
+    name: 'Le Cratère', desc: 'Une couronne de terre autour d’une mer intérieure sans fond, où dort le Kraken.',
+    land: 0.42, features: [0.16, 0.24],
+    relief: ({ big, small, radial }) => 1 - Math.abs(radial - 0.62) * 3.2 + 0.35 * big + 0.2 * small,
+  },
+};
+
+export function generateMap({ size = 16, factions = 2, seed = Date.now(), type = 'archipel' } = {}) {
+  const kind = MAP_TYPES[type] ?? MAP_TYPES.archipel;
   const rng = createRng(seed);
   const tiles = [];
   const at = (x, y) => tiles[y * size + x];
@@ -39,19 +71,27 @@ export function generateMap({ size = 16, factions = 2, seed = Date.now(), landRa
     return out;
   };
 
-  // 1. Relief : deux octaves de bruit, atténuées sur les bords de la carte.
+  // 1. Relief : quelques octaves de bruit, que chaque type de carte combine
+  // à sa façon (distance au centre, anneaux d'atolls, poussière d'îlots).
   const big = valueNoise(size, 4.5, rng);
   const small = valueNoise(size, 2, rng);
+  const tiny = valueNoise(size, 1.4, rng);
+  // Centres des atolls, répartis sur la carte.
+  const atolls = Array.from({ length: Math.max(4, Math.round(size / 4)) }, () => ({
+    x: 3 + rng.next() * (size - 6), y: 3 + rng.next() * (size - 6), r: 2 + rng.next() * 1.4,
+  }));
+  const c0 = (size - 1) / 2;
   const heights = [];
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const edge = Math.min(x, y, size - 1 - x, size - 1 - y);
-      const h = 0.65 * big(x, y) + 0.35 * small(x, y) - Math.max(0, 2 - edge) * 0.18;
-      heights.push(h);
+      const radial = Math.hypot(x - c0, y - c0) / (size / 2);
+      const rings = Math.max(...atolls.map((a) => 1 - Math.abs(Math.hypot(x - a.x, y - a.y) - a.r) * 2.4));
+      heights.push(kind.relief({ big: big(x, y), small: small(x, y), tiny: tiny(x, y), edge, radial, rings }));
       tiles.push({ x, y, terrain: 'deep', feature: null, resource: null, city: null, owner: null, region: null });
     }
   }
-  const threshold = [...heights].sort((a, b) => b - a)[Math.floor(size * size * landRatio)];
+  const threshold = [...heights].sort((a, b) => b - a)[Math.floor(size * size * kind.land)];
   tiles.forEach((t, i) => {
     if (heights[i] > threshold) t.terrain = 'land';
   });
@@ -85,14 +125,19 @@ export function generateMap({ size = 16, factions = 2, seed = Date.now(), landRa
     if (t.terrain !== 'land') t.terrain = around(t.x, t.y).some((n) => n.terrain === 'land') ? 'shallow' : 'deep';
   }
 
-  // 4. Forêts et montagnes.
+  // 4. Mangroves et falaises.
+  const [mangroves, cliffs] = kind.features;
   for (const t of tiles) {
     if (t.terrain !== 'land') continue;
     const r = rng.next();
-    if (r < 0.24) t.feature = 'mangrove';
-    else if (r < 0.36) t.feature = 'falaise';
+    if (r < mangroves) t.feature = 'mangrove';
+    else if (r < mangroves + cliffs) t.feature = 'falaise';
   }
-  for (const cap of capitals) at(cap.x, cap.y).feature = null;
+  // La capitale et ses abords restent praticables sans savoir (pas de falaise).
+  for (const cap of capitals) {
+    at(cap.x, cap.y).feature = null;
+    for (const n of around(cap.x, cap.y)) if (n.feature === 'falaise') n.feature = null;
+  }
 
   // 5. Repaires neutres, espacés des autres villes.
   const villages = [];
@@ -108,31 +153,42 @@ export function generateMap({ size = 16, factions = 2, seed = Date.now(), landRa
     }
   }
 
-  // 6. Ressources.
+  // 6. Ressources : basalte, jardins de goémon, épaves sur la terre nue ;
+  // mines de jais et reliques sur les falaises ; nacre et bancs aveugles en mer.
   const isCity = (t) => cities().some((city) => city.x === t.x && city.y === t.y);
   for (const t of tiles) {
     if (isCity(t)) continue;
-    if (t.terrain === 'shallow' && rng.chance(0.2)) t.resource = 'nacre';
-    else if (t.terrain === 'land' && t.feature === 'falaise' && rng.chance(0.35)) t.resource = 'relique';
-    else if (t.terrain === 'land' && t.feature !== 'falaise' && rng.chance(0.18)) t.resource = 'epave';
+    const r = rng.next();
+    if (t.terrain === 'land' && t.feature === 'falaise') {
+      if (r < 0.3) t.resource = 'mine';
+      else if (r < 0.45) t.resource = 'relique';
+    } else if (t.terrain === 'land' && !t.feature) {
+      if (r < 0.16) t.resource = 'basalte';
+      else if (r < 0.27) t.resource = 'ferme';
+      else if (r < 0.35) t.resource = 'epave';
+    } else if (t.terrain === 'shallow') {
+      if (r < 0.12) t.resource = 'nacre';
+      else if (r < 0.22) t.resource = 'banc';
+    } else if (t.terrain === 'deep' && r < 0.04) {
+      t.resource = 'banc';
+    }
   }
-  // Chaque capitale démarre avec au moins deux cocotiers et un banc de poissons.
+  // Chaque capitale démarre avec un basalte, un jardin et quelque chose à pêcher.
   for (const cap of capitals) {
     const ns = rng.shuffle(around(cap.x, cap.y));
-    let fruits = ns.filter((n) => n.resource === 'epave').length;
-    for (const n of ns) {
-      if (fruits >= 2) break;
-      if (n.terrain === 'land' && !n.resource && !isCity(n)) {
-        n.feature = null;
-        n.resource = 'epave';
-        fruits++;
+    for (const kind of ['basalte', 'ferme']) {
+      if (ns.some((n) => n.resource === kind)) continue;
+      const spot = ns.find((n) => n.terrain === 'land' && !n.resource && !isCity(n));
+      if (spot) {
+        spot.feature = null;
+        spot.resource = kind;
       }
     }
-    if (!ns.some((n) => n.resource === 'nacre')) {
+    if (!ns.some((n) => n.resource === 'nacre' || n.resource === 'banc')) {
       const water = ns.find((n) => n.terrain === 'shallow' && !n.resource);
-      if (water) water.resource = 'nacre';
+      if (water) water.resource = 'banc';
     }
   }
 
-  return { size, seed, tiles, capitals, villages };
+  return { size, seed, type, tiles, capitals, villages };
 }

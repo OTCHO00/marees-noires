@@ -14,6 +14,7 @@ export class Game {
     this.rng = createRng(this.seed ^ 0x9e3779b9);
     const map = generateMap({ size, factions: players.length, seed: this.seed, type: mapType });
     this.mapType = map.type;
+    this.heart = map.heart; // cœur interdit du Cratère (cases `blocked`), sinon nul
     this.size = size;
     this.tiles = map.tiles;
     this.cities = [];
@@ -251,7 +252,7 @@ export class Game {
       const from = this.tile(cur.x, cur.y);
       for (const n of this.around(cur.x, cur.y)) {
         const k = key(n.x, n.y);
-        if (seen.has(k) || this.unitAt(n.x, n.y)) continue;
+        if (seen.has(k) || n.blocked || this.unitAt(n.x, n.y)) continue;
         let stop = false;
         let boat = cur.boat;
         if (n.terrain === 'land') {
@@ -729,7 +730,7 @@ export class Game {
     let best = null;
     let bestScore = -Infinity;
     for (const t of this.tiles) {
-      if (t.terrain === 'land' || !this.around(t.x, t.y).some((n) => n.terrain === 'land')) continue;
+      if (t.terrain === 'land' || t.blocked || !this.around(t.x, t.y).some((n) => n.terrain === 'land')) continue;
       const near = this.around(t.x, t.y, 1).concat([t]);
       const score = near.reduce((sum, n) => sum + (this.unitAt(n.x, n.y) ? 2 : 0) + (n.city != null ? 3 : 0) + (n.owner != null ? 0.5 : 0), 0)
         + this.rng.next() * 4;
@@ -761,7 +762,7 @@ export class Game {
     this.emit({ type: 'krakenStrike', zone, hit, damage });
     for (const u of hit) if (u.hp <= 0) this.kill(u, null);
     // Des tentacules restent à la surface, sur l'eau libre de la zone.
-    const water = this.rng.shuffle(zone.tiles.filter((t) => t.terrain !== 'land' && !this.unitAt(t.x, t.y)));
+    const water = this.rng.shuffle(zone.tiles.filter((t) => t.terrain !== 'land' && !t.blocked && !this.unitAt(t.x, t.y)));
     for (const t of water.slice(0, tentacles)) {
       const u = {
         id: this.nextId++, type: 'tentacule', owner: KRAKEN.id, x: t.x, y: t.y, hp: MONSTERS.tentacule.hp,

@@ -465,7 +465,7 @@ export function sleeper(seed = 7) {
   // Des bras colossaux qui s'arquent hors de l'eau autour de la tête.
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2 + r() * 0.4;
-    const d = 1.9 + r() * 0.5;
+    const d = 1.6 + r() * 0.3;
     const h = 0.9 + r() * 0.7;
     const arm = anim(new THREE.Group(), { kind: 'sway', speed: 0.3 + r() * 0.2, amp: 0.05 });
     arm.position.set(Math.cos(a) * d, WATER_LEVEL - 0.05, Math.sin(a) * d);

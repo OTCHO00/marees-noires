@@ -155,7 +155,7 @@ function distanceField(game, u, targets) {
   const dist = new Array(n).fill(Infinity);
   const sail = game.hasTech(u.owner, 'navigation') || !!u.vessel;
   const deep = u.vessel === 'navire' || u.vessel === 'nef';
-  const passable = (t) => (t.terrain === 'land' && game.canClimb(u, t)) || (sail && (t.terrain === 'shallow' || deep));
+  const passable = (t) => !t.blocked && ((t.terrain === 'land' && game.canClimb(u, t)) || (sail && (t.terrain === 'shallow' || deep)));
   const allowed = (a, b) => {
     if (!passable(a) || !passable(b)) return false;
     if (a.terrain === 'land' && b.terrain !== 'land') return game.isPortOf(b, u.owner);

@@ -51,6 +51,9 @@ export const MAP_TYPES = {
   cratere: {
     name: 'Le Cratère', desc: 'Une couronne de terre autour d’une mer intérieure sans fond, où dort le Kraken.',
     land: 0.42, features: [0.16, 0.24],
+    // Le cœur de la mer intérieure, où rêve le Dormeur : rayon en cases pour
+    // une carte de 20, proportionnel ailleurs. Rien n'y entre.
+    heart: 1.7,
     relief: ({ big, small, radial }) => 1 - Math.abs(radial - 0.62) * 3.2 + 0.35 * big + 0.2 * small,
   },
 };
@@ -95,6 +98,16 @@ export function generateMap({ size = 16, factions = 2, seed = Date.now(), type =
   tiles.forEach((t, i) => {
     if (heights[i] > threshold) t.terrain = 'land';
   });
+  // Le cœur interdit, entouré d'un anneau d'eau toujours navigable.
+  let heart = null;
+  if (kind.heart) {
+    heart = { x: c0, y: c0, r: (kind.heart * size) / 20 };
+    for (const t of tiles) {
+      const d = Math.hypot(t.x - c0, t.y - c0);
+      if (d <= heart.r + 1.6) t.terrain = 'deep';
+      if (d <= heart.r + 0.35) t.blocked = true;
+    }
+  }
 
   // 2. Capitales réparties en cercle autour du centre.
   const capitals = [];
@@ -157,7 +170,7 @@ export function generateMap({ size = 16, factions = 2, seed = Date.now(), type =
   // mines de jais et reliques sur les falaises ; nacre et bancs aveugles en mer.
   const isCity = (t) => cities().some((city) => city.x === t.x && city.y === t.y);
   for (const t of tiles) {
-    if (isCity(t)) continue;
+    if (isCity(t) || t.blocked) continue;
     const r = rng.next();
     if (t.terrain === 'land' && t.feature === 'falaise') {
       if (r < 0.3) t.resource = 'mine';
@@ -190,5 +203,5 @@ export function generateMap({ size = 16, factions = 2, seed = Date.now(), type =
     }
   }
 
-  return { size, seed, type, tiles, capitals, villages };
+  return { size, seed, type, tiles, capitals, villages, heart };
 }

@@ -362,7 +362,9 @@ export class Hud {
   tileHtml(x, y) {
     const g = this.game;
     const t = g.tile(x, y);
-    const [name, desc] = TERRAIN_NAMES[t.feature ?? t.terrain];
+    const [name, desc] = t.blocked
+      ? ['Le cœur du Cratère', 'Le Dormeur rêve ici. Aucune coque n’ose s’en approcher.']
+      : TERRAIN_NAMES[t.feature ?? t.terrain];
     let body = '';
     if (t.resource) {
       const r = RESOURCES[t.resource];

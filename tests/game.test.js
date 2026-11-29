@@ -238,3 +238,18 @@ test('le sacrifice rapporte de l’huile et l’Éveil fait gagner', () => {
   assert.ok(g.research('eveil'));
   assert.deepEqual(g.result, { winner: f.id, reason: 'awakening' });
 });
+
+test('le cœur du Cratère est infranchissable, mais un anneau d’eau l’entoure', () => {
+  for (const size of [16, 20, 24]) {
+    const g = new Game({ size, players, seed: 4, mapType: 'cratere' });
+    const heart = g.tiles.filter((t) => t.blocked);
+    assert.ok(heart.length > 0);
+    // Autour du cœur, il reste de l'eau libre.
+    const ring = g.tiles.filter((t) => !t.blocked && t.terrain !== 'land' && heart.some((h) => Math.max(Math.abs(h.x - t.x), Math.abs(h.y - t.y)) === 1));
+    assert.ok(ring.length >= 8, `anneau navigable (${size})`);
+    // Un navire juste à côté ne peut pas y entrer.
+    const u = g.unitsOf(0)[0];
+    Object.assign(u, { x: ring[0].x, y: ring[0].y, vessel: 'nef', moved: false });
+    for (const step of g.reachable(u).values()) assert.ok(!g.tile(step.x, step.y).blocked);
+  }
+});

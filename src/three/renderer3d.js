@@ -216,7 +216,8 @@ export class Renderer3D {
     }
     piece.userData.emitters = [];
     piece.position.set(c, 0, c);
-    piece.scale.setScalar(this.game.size / 20);
+    // Le Dormeur tient dans le cœur interdit de la carte (voir map.js).
+    piece.scale.setScalar((this.game.size / 20) * 0.7);
     piece.visible = false;
     this.centerpiece = piece;
     this.scene.add(piece);

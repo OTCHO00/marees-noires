@@ -910,7 +910,8 @@ export class Renderer3D {
       }
       rec.label.classList.toggle('sel', this.highlight.selectedCity === city.id);
       // Les sanctuaires neutres n'ont pas d'étiquette : seuls les phares d'un culte en portent une.
-      this.place(rec.label, vis && city.owner != null, city.x, M.LAND_TOP, city.y + 0.42);
+      // Décalée autant en x qu'en z : l'étiquette tombe pile sous le phare à l'écran.
+      this.place(rec.label, vis && city.owner != null, city.x + 0.32, M.LAND_TOP, city.y + 0.32);
     }
     this.updateCaptureHints();
     this.floats = this.floats.filter((f) => {

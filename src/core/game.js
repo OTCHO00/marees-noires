@@ -167,7 +167,7 @@ export class Game {
 
   createCity(x, y, owner, capital, { fanal = false } = {}) {
     const city = {
-      id: this.nextId++, x, y, owner, capital, fanal, level: 1, pop: 0, name: this.names.pop() ?? 'Crique',
+      id: this.nextId++, x, y, owner, capital, fanal, level: 1, pop: 0, name: this.names.pop() ?? `Phare n°${this.cities.length + 1}`,
       rewards: [], // niveaux atteints dont la récompense n'est pas encore choisie
       workshop: false, wall: false, monuments: 0,
       embassies: [], // cultes qui ont une ambassade ici (capitales seulement)

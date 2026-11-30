@@ -187,12 +187,16 @@ export const TECHS = {
   eveil: { name: 'Éveil du Dormeur', tier: 4, req: 'sacrifice', branch: 4, cost: 20, desc: 'Victoire immédiate : réveiller ce qui dort sous l’archipel.' },
 };
 
+// Noms des phares : des langues mortes, noyées ou qui n'ont jamais été
+// humaines (gallois, breton, irlandais, vieux norrois, allemand, latin, et
+// ce qu'on murmure sous la mer).
 export const CITY_NAMES = [
-  'Ker-Ys', 'Phare-Noir', 'Morne-Écume', 'Kerdhu', 'Anse-aux-Noyés', 'Port-Brume',
-  'Ys-la-Basse', 'Roc-Hurlant', 'Cloche-Morte', 'Val-Sombre', 'Grève-des-Fanaux', 'Lanternoire',
-  'Récif-aux-Veilles', 'Pointe-Silence', 'Havre-Sans-Lune', 'Cap-des-Murmures', 'Écueil-des-Ombres',
-  'Baie-des-Absents', 'Fosse-aux-Congres', 'Port-Livide', 'Îlot-des-Cendres', 'Brume-sur-Mer',
-  'Goémon-le-Vieux', 'Haute-Marée', 'Brisant-Noir', 'Fanal-Perdu', 'Les Ossuaires', 'Ker-Abîme',
+  "Y'ha-Lthor", 'Nhal-Ghaa', 'Ulthrâm', 'Kadh-Ys', 'Morvoren', 'Annwfyn', 'Hy-Brasail', 'Mnar-Dûl',
+  "Sarq'ath", "Gh'aroth", 'Ib-Neth', 'Carcossa', 'Hali-Thren', 'Vhoorl', "Ngh'thal", 'Ys-Dhuine',
+  'Kthel-Mor', 'Draugvik', 'Naglfar', 'Hrafnholt', 'Nebelheim', 'Tiefenhall', 'Lyonesse', 'Vineta',
+  'Thalassor', "R'thun", 'Oth-Nagai', 'Xul-Ghorra', 'Yhoth-Maer', 'Kêr-Morgan', 'Tír-fo-Thuinn',
+  'Mare Tenebrum', 'Abyssus Vetus', 'Umbra Salis', 'Dhûl-Oran', 'Skerjahaug', 'Myrkvatn', 'Nhaoth',
+  'Zhar-Ilun', "Kh'yoth", 'Uln-Varra', 'Gholl-Myr', "Ith-Qaal", 'Szeth-Moor',
 ];
 
 export const RULES = {

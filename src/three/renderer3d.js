@@ -130,6 +130,15 @@ export class Renderer3D {
     return !f || !f.alive || this.game.isExplored(this.viewerId, x, y);
   }
 
+  // Change le point de vue (spectateurs, rejeux) : la brume d'un culte, ou
+  // toute la carte avec `null`.
+  setViewer(fid) {
+    this.viewerId = fid;
+    this.exploredSize = -1; // update() reconstruit tout au prochain passage
+    this.dirty = { tiles: true, cities: true, borders: true, fog: true };
+    this.recolorSea();
+  }
+
   // Hauteur du sol réellement dessiné sur une case.
   groundTop(t) {
     if (!t || t.terrain !== 'land' || !this.visible(t.x, t.y)) return M.WATER_LEVEL;
@@ -461,7 +470,8 @@ export class Renderer3D {
       g.rotation.z = u.vessel ? Math.sin(t * 1.1 + u.id) * 0.04 : 0;
       g.scale.set(pose.sxz ?? 1, pose.sy ?? 1, pose.sxz ?? 1);
       U.animateParts(g, t, !!anim);
-      const vis = this.visible(u.x, u.y);
+      // Une unité invisible (Voilé, Lanternes sourdes) ne se montre qu'à qui la voit.
+      const vis = this.visible(u.x, u.y) && (this.viewerId == null || this.game.unitVisibleTo(this.viewerId, u));
       g.visible = vis;
       // Plaque de PV.
       const maxHp = this.game.stats(u).maxHp;

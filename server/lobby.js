@@ -38,7 +38,9 @@ export class Room {
     this.settings = cleanSettings(settings);
     this.matched = matched; // créé par le matchmaking
     this.seats = []; // { faction, playerId, name }
-    this.spectators = new Set(); // sockets
+    // Spectateurs : inscrits dans le salon avant la partie (ils ne prennent
+    // pas de place de joueur), plus les joueurs éliminés qui continuent de regarder.
+    this.spectators = new Map(); // playerId -> nom
     this.status = 'lobby';
     this.created = Date.now();
     this.game = null;
@@ -59,16 +61,38 @@ export class Room {
     if (this.status !== 'lobby') return 'La partie a déjà commencé.';
     if (this.seatOf(player.id)) return null;
     if (this.seats.length >= this.settings.maxPlayers) return 'Le salon est complet.';
+    this.spectators.delete(player.id);
     const free = FACTION_IDS.filter((f) => !this.seats.some((s) => s.faction === f));
     const pick = free.includes(faction) ? faction : free[0];
     this.seats.push({ faction: pick, playerId: player.id, name: player.name });
     return null;
   }
 
+  // Regarder plutôt que jouer : on laisse sa place, sans compter parmi les joueurs.
+  watch(player) {
+    if (this.status !== 'lobby') return 'La partie a déjà commencé : on ne devient spectateur qu’avant.';
+    if (this.spectators.size >= 12) return 'Trop de spectateurs.';
+    // L'hôte qui préfère regarder reste l'hôte : c'est toujours lui qui lance.
+    const host = this.hostId;
+    this.leave(player.id);
+    if (host === player.id) this.hostId = host;
+    this.spectators.set(player.id, player.name);
+    return null;
+  }
+
+  get empty() {
+    return !this.seats.length && !this.spectators.size;
+  }
+
+  isMember(playerId) {
+    return !!this.seatOf(playerId) || this.spectators.has(playerId);
+  }
+
   leave(playerId) {
     if (this.status !== 'lobby') return;
+    this.spectators.delete(playerId);
     this.seats = this.seats.filter((s) => s.playerId !== playerId);
-    if (this.hostId === playerId) this.hostId = this.seats[0]?.playerId ?? null;
+    if (this.hostId === playerId) this.hostId = this.seats[0]?.playerId ?? [...this.spectators.keys()][0] ?? null;
   }
 
   changeFaction(playerId, faction) {
@@ -83,7 +107,8 @@ export class Room {
     return {
       id: this.id, name: this.name, hostId: this.hostId, status: this.status, settings: this.settings,
       seats: this.seats.map((s) => ({ faction: s.faction, name: s.name, playerId: s.playerId, online: this.lobby.isOnline(s.playerId) })),
-      spectators: this.spectators.size, turn: this.game?.turn ?? null, matched: this.matched,
+      spectators: [...this.spectators].map(([playerId, name]) => ({ playerId, name })),
+      turn: this.game?.turn ?? null, matched: this.matched,
     };
   }
 
@@ -113,7 +138,7 @@ export class Room {
     this.status = 'playing';
     this.started = Date.now();
     for (const s of this.seats) this.lobby.sendToPlayer(s.playerId, this.startMessage(s.faction));
-    for (const ws of this.spectators) this.lobby.send(ws, this.startMessage(null));
+    for (const id of this.spectators.keys()) this.lobby.sendToPlayer(id, this.startMessage(null));
     this.lobby.broadcastRooms();
     this.nextTurn();
     return null;
@@ -129,7 +154,7 @@ export class Room {
 
   broadcast(msg) {
     for (const s of this.seats) this.lobby.sendToPlayer(s.playerId, msg);
-    for (const ws of this.spectators) this.lobby.send(ws, msg);
+    for (const id of this.spectators.keys()) this.lobby.sendToPlayer(id, msg);
   }
 
   // Une action venue d'un joueur : on vérifie que c'est son tour.
@@ -277,13 +302,12 @@ export class Lobby {
     const s = this.sockets.get(ws);
     this.sockets.delete(ws);
     if (!s) return;
-    for (const room of this.rooms.values()) room.spectators.delete(ws);
     if (s.playerId && !this.isOnline(s.playerId)) {
       this.queue.delete(s.playerId);
-      // Hors partie, un joueur déconnecté libère sa place.
-      for (const room of this.rooms.values()) {
-        if (room.status === 'lobby' && room.seatOf(s.playerId)) room.leave(s.playerId);
-        if (room.status === 'lobby' && !room.seats.length) this.closeRoom(room);
+      // Hors partie, un joueur (ou spectateur) déconnecté libère sa place.
+      for (const room of [...this.rooms.values()]) {
+        if (room.status === 'lobby' && room.isMember(s.playerId)) room.leave(s.playerId);
+        if (room.status === 'lobby' && room.empty) this.closeRoom(room);
       }
     }
     this.broadcastRooms();
@@ -299,8 +323,8 @@ export class Lobby {
       this.send(ws, { type: 'welcome', player: publicPlayer(player, true) });
       this.send(ws, { type: 'rooms', rooms: this.roomList() });
       // Retour dans une partie en cours après une coupure.
-      const room = [...this.rooms.values()].find((r) => r.status === 'playing' && r.seatOf(player.id));
-      if (room) this.send(ws, room.startMessage(room.seatOf(player.id).faction));
+      const room = [...this.rooms.values()].find((r) => r.status === 'playing' && r.isMember(player.id));
+      if (room) this.send(ws, room.startMessage(room.seatOf(player.id)?.faction ?? null));
       return;
     }
     if (!s.playerId) return this.send(ws, { type: 'error', message: 'Présente-toi d’abord.' });
@@ -367,18 +391,14 @@ export class Lobby {
         if (err) this.error(ws, err);
         break;
       }
-      case 'room.spectate': {
+      case 'room.watch': {
         const room = roomOf();
-        if (!room || room.status === 'lobby') return this.error(ws, 'Aucune partie à regarder ici.');
-        room.spectators.add(ws);
-        this.send(ws, room.startMessage(null));
-        if (room.status === 'ended') this.send(ws, { type: 'game.over', result: room.game.result, elo: {}, replay: room.id });
+        if (!room) return this.error(ws, 'Ce salon n’existe plus.');
+        this.leaveAll(me.id, room);
+        const err = room.watch(me);
+        if (err) return this.error(ws, err);
         this.broadcastRooms();
-        break;
-      }
-      case 'room.unwatch': {
-        for (const room of this.rooms.values()) room.spectators.delete(ws);
-        this.broadcastRooms();
+        this.pushRoom(room);
         break;
       }
       case 'game.action': {
@@ -423,20 +443,22 @@ export class Lobby {
   leaveAll(playerId, except = null) {
     this.queue.delete(playerId);
     for (const room of [...this.rooms.values()]) {
-      if (room === except || room.status !== 'lobby' || !room.seatOf(playerId)) continue;
+      if (room === except || room.status !== 'lobby' || !room.isMember(playerId)) continue;
       room.leave(playerId);
-      if (!room.seats.length) this.closeRoom(room);
+      if (room.empty) this.closeRoom(room);
       else this.pushRoom(room);
     }
     this.broadcastRooms();
   }
 
   pushRoom(room) {
-    for (const seat of room.seats) this.sendToPlayer(seat.playerId, { type: 'room', room: room.summary() });
+    const msg = { type: 'room', room: room.summary() };
+    for (const seat of room.seats) this.sendToPlayer(seat.playerId, msg);
+    for (const id of room.spectators.keys()) this.sendToPlayer(id, msg);
   }
 
   roomList() {
-    return [...this.rooms.values()].filter((r) => r.status !== 'ended' || r.spectators.size).map((r) => r.summary());
+    return [...this.rooms.values()].filter((r) => r.status !== 'ended').map((r) => r.summary());
   }
 
   broadcastRooms() {

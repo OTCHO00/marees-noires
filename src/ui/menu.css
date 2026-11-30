@@ -877,6 +877,25 @@
   color: var(--mn-ash);
 }
 
+.ol-buttons {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ol-watchers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+  margin: 0 0 14px;
+  font-size: 14px;
+}
+
+.ol-watchers .mn-label {
+  margin: 0 6px 0 0;
+}
+
 .ol-row {
   display: flex;
   flex-wrap: wrap;

@@ -497,3 +497,17 @@ test('paix, ambassade et rupture', () => {
   assert.ok(applyAction(g, { kind: 'war', to: 0 }));
   assert.ok(!g.atPeace(0, 1));
 });
+
+test('en ligne, la partie continue quand un joueur humain est éliminé', () => {
+  const setup = { size: 16, seed: 8, mapType: 'archipel', online: true, players: [{ faction: 0, human: true }, { faction: 1, human: true }, { faction: 2 }] };
+  const g = Game.fromSetup(setup);
+  for (const c of g.citiesOf(0)) c.owner = 1;
+  g.checkElimination(0);
+  assert.equal(g.faction(0).alive, false);
+  assert.equal(g.result, null, 'deux cultes restent en jeu');
+  // Hors ligne, perdre son culte termine la partie.
+  const solo = new Game({ ...setup, online: false });
+  for (const c of solo.citiesOf(0)) c.owner = 1;
+  solo.checkElimination(0);
+  assert.deepEqual(solo.result, { winner: null, reason: 'defeat' });
+});

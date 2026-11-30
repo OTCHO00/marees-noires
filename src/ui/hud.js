@@ -19,9 +19,10 @@ const TERRAIN_NAMES = {
 };
 
 export class Hud {
-  // `spectator` : on regarde sans jouer (spectateur, rejeu) ; on voit tout.
+  // `spectator` : on regarde sans jouer (spectateur, rejeu, joueur éliminé).
   constructor(game, renderer, humanId, { spectator = false } = {}) {
     this.spectator = spectator;
+    this.viewer = null; // culte dont le spectateur suit la vue (null : toute la carte)
     this.game = game;
     this.renderer = renderer;
     this.me = humanId;
@@ -61,6 +62,16 @@ export class Hud {
     });
 
     game.on((e) => this.onGameEvent(e));
+    this.refresh();
+  }
+
+  // Un joueur éliminé continue de regarder la partie.
+  setSpectator() {
+    this.spectator = true;
+    this.lock(true);
+    document.documentElement.style.setProperty('--accent', '#e7e2d6');
+    $('#factionSigil').innerHTML = '';
+    $('#endTurnBtn').classList.add('hidden');
     this.refresh();
   }
 
@@ -162,9 +173,9 @@ export class Hud {
   refresh() {
     const g = this.game;
     const f = g.faction(this.me);
-    // Le spectateur suit les réserves du culte qui joue.
-    const shown = this.spectator ? g.current : f;
-    if (this.spectator) $('#factionName').textContent = `Spectateur · ${g.current.name}`;
+    // Le spectateur suit les réserves du culte qu'il regarde (ou de celui qui joue).
+    const shown = this.spectator ? g.faction(this.viewer) ?? g.current : f;
+    if (this.spectator) $('#factionName').textContent = `Spectateur · ${shown.name}`;
     $('#stars').textContent = g.isFree(shown) ? '∞' : shown.stars;
     $('#income').textContent = `+${g.income(shown.id)} / tour`;
     $('#turn').textContent = g.turn;

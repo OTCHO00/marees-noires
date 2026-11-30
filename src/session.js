@@ -21,6 +21,28 @@ export function mountGame(game, { me, spectator = false, water, focus = null } =
   return { renderer, hud };
 }
 
+// Barre de vue des spectateurs : suivre la brume d'un culte, ou voir toute
+// la carte. `names` : pseudos des joueurs humains, par culte.
+export function mountViewSwitcher(game, renderer, hud, { names = {}, initial = null } = {}) {
+  const bar = $('#viewBar');
+  const choices = [{ id: null, label: 'Toute la carte' }, ...game.factions.map((f) => ({
+    id: f.id, label: names[f.id] ? `${f.short} · ${names[f.id]}` : f.short, color: f.color,
+  }))];
+  const set = (id) => {
+    hud.viewer = id;
+    renderer.setViewer(id);
+    hud.refresh();
+    bar.querySelectorAll('button').forEach((b) => b.classList.toggle('on', String(b.dataset.view) === String(id)));
+  };
+  bar.innerHTML = `<span class="vb-label">Vue</span>${choices.map((c) => `<button data-view="${c.id}">${c.color ? `<i style="background:${c.color}"></i>` : ''}${c.label}</button>`).join('')}`;
+  bar.onclick = (e) => {
+    const b = e.target.closest('[data-view]');
+    if (b) set(b.dataset.view === 'null' ? null : Number(b.dataset.view));
+  };
+  bar.classList.remove('hidden');
+  set(initial);
+}
+
 // Le nom de la carte et de son thème, annoncé au début de la partie.
 export function mapTitle(game) {
   const theme = THEMES[game.mapType];

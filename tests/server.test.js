@@ -76,16 +76,23 @@ test('salon : créer, rejoindre, lancer, jouer, classer et sauvegarder le rejeu'
   const roomId = a.last('room').room.id;
   b.emit({ type: 'room.join', room: roomId });
   assert.equal(a.last('room').room.seats.length, 2);
+  // Un spectateur s'inscrit avant la partie : il ne prend pas de place de joueur.
+  const watcher = join('Carole');
+  watcher.emit({ type: 'room.watch', room: roomId });
+  const summary = a.last('room').room;
+  assert.equal(summary.seats.length, 2);
+  assert.equal(summary.spectators.length, 1);
   // Seul l'hôte lance.
   b.emit({ type: 'room.start', room: roomId });
   assert.match(b.last('error').message, /hôte/);
   a.emit({ type: 'room.start', room: roomId });
   const start = a.last('game.start');
   assert.ok(start && start.setup.players.length === 3, 'deux joueurs et une IA');
-  // Un spectateur rejoint en cours de route.
-  const watcher = join('Carole');
-  watcher.emit({ type: 'room.spectate', room: roomId });
-  assert.equal(watcher.last('game.start').you, null);
+  assert.equal(watcher.last('game.start').you, null, 'le spectateur reçoit la partie sans culte');
+  // Une fois la partie commencée, on ne devient plus spectateur.
+  const late = join('Denis');
+  late.emit({ type: 'room.watch', room: roomId });
+  assert.match(late.last('error').message, /avant/);
   // Une action hors tour est refusée.
   const room = lobby.rooms.get(roomId);
   const notCurrent = room.game.current.id === start.you ? b : a;
@@ -105,7 +112,8 @@ test('salon : créer, rejoindre, lancer, jouer, classer et sauvegarder le rejeu'
   for (const act of saved.actions) assert.ok(applyAction(replay, act));
   assert.deepEqual(replay.result, room.game.result);
   // Le spectateur a reçu toutes les actions.
-  assert.equal(watcher.msgs.filter((m) => m.type === 'game.action').length + watcher.last('game.start').actions.length, saved.actions.length);
+  assert.equal(watcher.msgs.filter((m) => m.type === 'game.action').length, saved.actions.length);
+  assert.ok(watcher.last('game.over'));
   lobby.stop();
 });
 
@@ -135,5 +143,28 @@ test('un joueur qui se reconnecte retrouve sa partie', () => {
   again.emit({ type: 'hello', token });
   assert.equal(again.last('welcome').player.name, 'Alice');
   assert.equal(again.last('game.start').room, roomId);
+  lobby.stop();
+});
+
+test('trois joueurs au plus, et les spectateurs en plus', () => {
+  const { lobby, join } = setup();
+  const [a, b, c, d, e] = ['A1', 'B2', 'C3', 'D4', 'E5'].map(join);
+  a.emit({ type: 'room.create', settings: { maxPlayers: 3 } });
+  const roomId = a.last('room').room.id;
+  b.emit({ type: 'room.join', room: roomId });
+  c.emit({ type: 'room.join', room: roomId });
+  d.emit({ type: 'room.join', room: roomId });
+  assert.match(d.last('error').message, /complet/);
+  d.emit({ type: 'room.watch', room: roomId });
+  e.emit({ type: 'room.watch', room: roomId });
+  const room = a.last('room').room;
+  assert.equal(room.seats.length, 3);
+  assert.equal(room.spectators.length, 2);
+  // Un joueur qui passe spectateur libère sa place.
+  c.emit({ type: 'room.watch', room: roomId });
+  assert.equal(a.last('room').room.seats.length, 2);
+  d.emit({ type: 'room.join', room: roomId });
+  assert.equal(a.last('room').room.seats.length, 3);
+  assert.equal(a.last('room').room.spectators.length, 2);
   lobby.stop();
 });

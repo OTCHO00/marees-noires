@@ -2,15 +2,16 @@
 // rapide), le classement, la liste des rejeux, puis la partie elle-même —
 // jouée, regardée en spectateur ou rejouée pas à pas.
 //   ?en-ligne        ouvre directement le lobby
-//   ?regarder=ID     regarde la partie en cours du salon ID
 //   ?rejeu=ID        rejoue une partie terminée
+// On devient spectateur avant la partie (« Regarder » dans un salon), ou quand
+// son culte est éliminé ; un spectateur choisit sa vue (un culte ou toute la carte).
 import { Connection, withProfile } from './client.js';
 import { Game } from '../core/game.js';
 import { applyAction } from '../core/actions.js';
 import { FACTIONS } from '../core/data.js';
 import { MAP_TYPES } from '../core/map.js';
 import { sigil } from '../ui/sigil.js';
-import { mountGame, mapTitle, showEnd } from '../session.js';
+import { mountGame, mapTitle, showEnd, mountViewSwitcher } from '../session.js';
 
 const $ = (sel) => document.querySelector(sel);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -37,8 +38,10 @@ export function initOnline({ showMenu, leaveMenu, water }) {
   conn.on('error', ({ message }) => flash(message));
   conn.on('rooms', ({ rooms }) => {
     state.rooms = rooms;
-    // Mon salon : celui où j'ai une place et qui n'a pas commencé.
-    state.room = rooms.find((r) => r.status === 'lobby' && r.seats.some((s) => s.playerId === conn.player?.id)) ?? null;
+    // Mon salon : celui où j'ai une place (ou où je regarde) et qui n'a pas commencé.
+    const me = conn.player?.id;
+    state.room = rooms.find((r) => r.status === 'lobby'
+      && (r.seats.some((s) => s.playerId === me) || r.spectators.some((s) => s.playerId === me))) ?? null;
     renderRooms();
     renderRoom();
   });
@@ -92,12 +95,14 @@ export function initOnline({ showMenu, leaveMenu, water }) {
         const seats = r.seats.map((s) => `<i style="background:${faction(s.faction).color}"></i>${esc(s.name)}`).join(' ');
         const playing = r.status === 'playing';
         const full = r.seats.length >= r.settings.maxPlayers;
+        const watchers = r.spectators.length;
+        // Les spectateurs s'inscrivent avant la partie ; une partie lancée est fermée.
         return `<div class="ol-item"><div><b>${esc(r.name)}</b>
-          <span>${playing ? `En jeu · tour ${r.turn}` : r.status === 'ended' ? 'Terminée' : `En attente · ${r.seats.length}/${r.settings.maxPlayers}`} · ${mapName(r.settings.mapType)}${r.spectators ? ` · ${r.spectators} spectateur${r.spectators > 1 ? 's' : ''}` : ''}</span>
+          <span>${playing ? `En jeu · tour ${r.turn}` : `En attente · ${r.seats.length}/${r.settings.maxPlayers} joueurs`} · ${mapName(r.settings.mapType)}${watchers ? ` · ${watchers} spectateur${watchers > 1 ? 's' : ''}` : ''}</span>
           <span class="who">${seats}</span></div>
-          ${playing || r.status === 'ended'
-            ? `<a class="mn-btn ghost small" href="${withProfile(`?regarder=${encodeURIComponent(r.id)}`)}">Regarder</a>`
-            : `<button class="mn-btn ghost small" data-join="${r.id}" ${full ? 'disabled' : ''}>Rejoindre</button>`}</div>`;
+          ${playing ? '' : `<div class="ol-buttons">
+            <button class="mn-btn ghost small" data-join="${r.id}" ${full ? 'disabled title="Le salon est complet"' : ''}>Rejoindre</button>
+            <button class="mn-btn ghost small" data-watch="${r.id}">Regarder</button></div>`}</div>`;
       }).join('')
       : '<p class="mn-intro">Aucun salon ouvert. Crée le tien, ou lance une partie rapide.</p>';
   }
@@ -110,6 +115,8 @@ export function initOnline({ showMenu, leaveMenu, water }) {
     const me = conn.player?.id;
     const host = r.hostId === me;
     const mine = r.seats.find((s) => s.playerId === me);
+    const watching = r.spectators.some((s) => s.playerId === me);
+    const full = r.seats.length >= r.settings.maxPlayers;
     const free = FACTIONS.filter((f) => !r.seats.some((s) => s.faction === f.id));
     $('#olRoom').innerHTML = `
       <h3 class="mn-label">Ton salon</h3>
@@ -119,7 +126,11 @@ export function initOnline({ showMenu, leaveMenu, water }) {
         <span>${esc(s.name)}${s.playerId === r.hostId ? ' <small>hôte</small>' : ''}${s.online ? '' : ' <small>hors ligne</small>'}</span>
         <span class="cult">${faction(s.faction).name}</span></li>`).join('')}
         ${Array.from({ length: r.settings.maxPlayers - r.seats.length }, () => `<li class="empty"><span class="sw"></span><span>${r.settings.ai ? 'IA' : 'Place libre'}</span></li>`).join('')}</ul>
+      ${r.spectators.length ? `<p class="ol-watchers"><span class="mn-label">Spectateurs</span>${r.spectators.map((s) => `${esc(s.name)}${s.playerId === r.hostId ? ' (hôte)' : ''}`).join(' · ')}</p>` : ''}
       ${mine && free.length ? `<div class="ol-row"><span class="mn-label">Changer de culte</span>${free.map((f) => `<button class="mn-btn ghost small" data-faction="${f.id}">${f.short}</button>`).join('')}</div>` : ''}
+      <div class="ol-row">${mine
+        ? `<button class="mn-btn ghost small" data-watch="${r.id}">Passer spectateur</button>`
+        : watching ? `<button class="mn-btn ghost small" data-join="${r.id}" ${full ? 'disabled title="Le salon est complet"' : ''}>Prendre une place</button>` : ''}</div>
       <div class="mn-actions">
         ${host ? `<button class="mn-btn primary" id="olStart">Lancer la partie ${arrow}</button>` : '<p class="mn-intro">L’hôte lancera la partie.</p>'}
         <button class="mn-btn ghost" id="olLeave">Quitter le salon</button>
@@ -131,10 +142,15 @@ export function initOnline({ showMenu, leaveMenu, water }) {
     });
   }
 
-  $('#olRooms').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-join]');
-    if (b) conn.send({ type: 'room.join', room: b.dataset.join });
-  });
+  // Rejoindre une place, ou regarder (dans la liste comme dans son salon).
+  for (const el of [$('#olRooms'), $('#olRoom')]) {
+    el.addEventListener('click', (e) => {
+      const join = e.target.closest('[data-join]');
+      const watch = e.target.closest('[data-watch]');
+      if (join && !join.disabled) conn.send({ type: 'room.join', room: join.dataset.join });
+      if (watch) conn.send({ type: 'room.watch', room: watch.dataset.watch });
+    });
+  }
   $('#olQuick').addEventListener('click', () => conn.send({ type: state.queue.waiting ? 'queue.leave' : 'queue.join' }));
   $('#olName').addEventListener('change', (e) => conn.rename(e.target.value));
   $('#olCreate').addEventListener('submit', (e) => {
@@ -169,10 +185,19 @@ export function initOnline({ showMenu, leaveMenu, water }) {
     // On rattrape les actions déjà jouées (spectateur arrivé en cours, reconnexion).
     for (const a of msg.actions) applyAction(game, a);
     let applied = msg.actions.length;
-    const spectator = msg.you == null;
-    const me = spectator ? game.factions[0].id : msg.you;
+    let spectator = msg.you == null || !game.faction(msg.you)?.alive;
+    const me = msg.you ?? game.factions[0].id;
     const names = Object.fromEntries(msg.setup.players.filter((p) => p.human).map((p) => [p.faction, p.name]));
     const { renderer, hud } = mountGame(game, { me, spectator, water });
+    if (spectator) mountViewSwitcher(game, renderer, hud, { names });
+    // Un joueur dont le culte s'éteint devient spectateur et choisit sa vue.
+    game.on((e) => {
+      if (e.type !== 'eliminated' || e.faction.id !== me || spectator) return;
+      spectator = true;
+      hud.setSpectator();
+      mountViewSwitcher(game, renderer, hud, { names });
+      hud.toast('Ton culte s’est éteint. Tu regardes la suite de la partie.', '#e58c7a');
+    });
     hud.dispatch = (action) => {
       conn.send({ type: 'game.action', room: msg.room, action });
       return true;
@@ -240,6 +265,7 @@ export function initOnline({ showMenu, leaveMenu, water }) {
     const { renderer, hud } = mountGame(game, { me, spectator: true, water });
     hud.toast(`Rejeu · ${mapTitle(game)}`);
     const names = Object.fromEntries(saved.setup.players.filter((p) => p.human).map((p) => [p.faction, p.name]));
+    mountViewSwitcher(game, renderer, hud, { names });
     const bar = $('#replayBar');
     bar.classList.remove('hidden');
     const actions = saved.actions;
@@ -305,10 +331,7 @@ export function initOnline({ showMenu, leaveMenu, water }) {
     },
   };
 
-  if (params.has('regarder')) {
-    conn.connect();
-    conn.send({ type: 'room.spectate', room: params.get('regarder') });
-  } else if (params.get('rejeu')) {
+  if (params.get('rejeu')) {
     conn.connect();
     conn.send({ type: 'replay', id: params.get('rejeu') });
   } else if (params.has('rejeu')) {

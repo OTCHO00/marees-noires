@@ -38,8 +38,8 @@ Chaque navigateur garde son identité (jeton dans `localStorage`). Pour être de
 | **Matchmaking**    | *Partie rapide*            | file d'attente qui réunit deux joueurs d'Elo proche (l'écart toléré s'élargit avec l'attente) ; l'IA joue le troisième culte |
 | **Temps réel**     | en partie                  | chaque action passe par le serveur, qui la vérifie et la diffuse aussitôt à tous ; minuteur par tour (le serveur finit le tour d'un joueur absent) ; reconnexion automatique |
 | **Classement Elo** | Menu → *Classement*        | Elo à plusieurs joueurs (chaque paire de joueurs humains compte comme un duel), K = 32, à partir de 1200 |
-| **Rejeu**          | Menu → *Rejeux*, `?rejeu=ID` | chaque partie terminée est sauvegardée (graine + actions) et se rejoue action par action : lecture, pause, pas à pas, tour suivant, vitesse ×1 à ×8 |
-| **Spectateur**     | *Regarder*, `?regarder=ID` | on suit une partie en cours avec toute la carte visible ; on peut arriver en cours de route |
+| **Rejeu**          | Menu → *Rejeux*, `?rejeu=ID` | chaque partie terminée est sauvegardée (graine + actions) et se rejoue action par action : lecture, pause, pas à pas, tour suivant, vitesse ×1 à ×8, vue de chaque culte ou toute la carte |
+| **Spectateur**     | *Regarder* dans un salon   | on s'inscrit avant la partie, sans prendre de place (3 joueurs au plus, spectateurs en plus) ; un joueur éliminé devient spectateur ; vue au choix : toute la carte, ou la brume de chaque culte |
 
 Le moteur est **déterministe** : même graine + mêmes actions = même partie. Le serveur garde la vraie partie et chaque navigateur rejoue les actions reçues sur sa copie. C'est aussi ce qui rend les rejeux et le mode spectateur exacts.
 

@@ -1,7 +1,6 @@
 // Point d'entrée : écran titre, création de la partie, entrées souris/tactile
 // et enchaînement des tours (joueur puis IA).
-import './style.css';
-import './ui/menu.css';
+// Les feuilles de style sont liées dans index.html (avant ce script).
 import { Game } from './core/game.js';
 import { MAP_TYPES } from './core/map.js';
 import { aiTurn } from './core/ai.js';

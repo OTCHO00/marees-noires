@@ -7,6 +7,15 @@
     <meta name="description" content="Jeu de stratégie au tour par tour : trois cultes rivaux se disputent un archipel où dort le Kraken." />
     <meta name="theme-color" content="#0B1416" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <!-- Styles et polices chargés avant le script : la page s'affiche déjà
+         habillée pendant que le jeu (Three.js) se charge. -->
+    <link rel="preload" href="/fonts/bellefair-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/jost-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="/src/style.css" />
+    <link rel="stylesheet" href="/src/ui/menu.css" />
+    <style>
+      html, body { background: #03090b; color: #e7e2d6; }
+    </style>
   </head>
   <body>
     <canvas id="board"></canvas>

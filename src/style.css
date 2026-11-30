@@ -1555,3 +1555,45 @@ b {
     transform: none;
   }
 }
+
+/* Rappel au-dessus d'un sanctuaire où se tient une troupe : une petite flamme. */
+.overlay > .capture-hint {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: var(--muted);
+  background: rgba(10, 20, 22, 0.75);
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  pointer-events: auto;
+  cursor: help;
+}
+
+.overlay > .capture-hint.ready {
+  color: var(--ink);
+  background: var(--action);
+  border-color: var(--action);
+  cursor: pointer;
+  animation: hint-glow 1.6s ease-in-out infinite;
+}
+
+.overlay > .capture-hint.ready:hover {
+  background: var(--action-hi);
+}
+
+@keyframes hint-glow {
+  50% {
+    box-shadow: 0 0 0 5px rgba(232, 163, 61, 0.2);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .overlay > .capture-hint.ready {
+    animation: none;
+  }
+}

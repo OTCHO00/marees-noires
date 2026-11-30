@@ -82,6 +82,8 @@ export class Renderer3D {
     this.deathAt = new Map(); // id d'unité -> instant où elle tombe
     this.impactAt = 0; // instant où le dernier coup porte
     this.floats = [];
+    this.hints = new Map(); // id de cité -> rappel « allumer le feu » au-dessus de la case
+    this.onCapture = null; // clic sur un rappel (branché par l'interface)
     this.exploredSize = -1;
     this.dirty = { tiles: true, cities: true, borders: true, fog: true };
     this.glide = null;
@@ -848,6 +850,55 @@ export class Renderer3D {
     this.fog.userData.setLights(this.pool);
   }
 
+  // Rappel au-dessus d'un sanctuaire (ou d'un phare ennemi) où se tient une
+  // de nos troupes : une petite flamme au centre de la case, éteinte si la
+  // troupe vient d'arriver, allumée (et cliquable) quand on peut y allumer le feu.
+  updateCaptureHints() {
+    const g = this.game;
+    const me = this.viewerId;
+    const wanted = new Map();
+    if (me != null && !g.result) {
+      for (const u of g.unitsOf(me)) {
+        const city = g.cityAt(u.x, u.y);
+        if (!city || city.owner === me || u.vessel || g.atPeace(me, city.owner)) continue;
+        const ready = g.current.id === me && g.canCapture(u);
+        wanted.set(city.id, { city, unit: u, ready });
+      }
+    }
+    for (const [id, el] of this.hints) {
+      if (!wanted.has(id)) {
+        el.remove();
+        this.hints.delete(id);
+      }
+    }
+    for (const [id, { city, unit, ready }] of wanted) {
+      let el = this.hints.get(id);
+      if (!el) {
+        el = document.createElement('button');
+        el.className = 'capture-hint';
+        el.onclick = (e) => {
+          e.stopPropagation();
+          if (el.dataset.ready === 'true') this.onCapture?.(el.unit);
+        };
+        this.overlay.appendChild(el);
+        this.hints.set(id, el);
+      }
+      el.unit = unit;
+      const key = `${ready}|${city.owner}`;
+      if (el.dataset.key !== key) {
+        el.dataset.key = key;
+        el.dataset.ready = String(ready);
+        el.classList.toggle('ready', ready);
+        el.innerHTML = '<svg viewBox="0 0 12 16" width="11" height="14" aria-hidden="true"><path d="M6 1c3 4 5 6 5 9a5 5 0 0 1-10 0c0-2 1-3 2-4 0 2 1 3 2 3 0-3-1-5 1-8z" fill="currentColor"/></svg>';
+        const target = city.owner == null ? 'ce sanctuaire' : city.name;
+        el.title = ready ? `Allumer le feu de ton culte sur ${target}` : 'Reste ici sans bouger : au prochain tour, tu pourras allumer le feu';
+        el.setAttribute('aria-label', el.title);
+      }
+      // Au centre de la case, au-dessus du sanctuaire.
+      this.place(el, this.visible(city.x, city.y), city.x, M.LAND_TOP + 0.62, city.y);
+    }
+  }
+
   updateOverlay(now) {
     for (const city of this.game.cities) {
       const rec = this.cityObjs.get(city.id);
@@ -858,8 +909,10 @@ export class Renderer3D {
         rec.label.querySelectorAll('.pips i').forEach((el, i) => el.classList.toggle('on', i < city.pop));
       }
       rec.label.classList.toggle('sel', this.highlight.selectedCity === city.id);
-      this.place(rec.label, vis, city.x, M.LAND_TOP, city.y + 0.42);
+      // Les sanctuaires neutres n'ont pas d'étiquette : seuls les phares d'un culte en portent une.
+      this.place(rec.label, vis && city.owner != null, city.x, M.LAND_TOP, city.y + 0.42);
     }
+    this.updateCaptureHints();
     this.floats = this.floats.filter((f) => {
       const k = (now - f.start) / 1400;
       if (k >= 1) {

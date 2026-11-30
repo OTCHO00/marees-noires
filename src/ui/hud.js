@@ -35,6 +35,12 @@ export class Hud {
     // tout de suite ; en ligne, le contrôleur la remplace pour l'envoyer au
     // serveur, qui la renverra à tous les joueurs.
     this.dispatch = (action) => applyAction(this.game, action);
+    // Le rappel « Allumer le feu » au-dessus d'un sanctuaire capture d'un clic.
+    renderer.onCapture = (unit) => {
+      if (!this.myTurn || !game.units.includes(unit)) return;
+      this.dispatch({ kind: 'capture', unit: unit.id });
+      this.select(this.sel);
+    };
 
     const f = game.faction(humanId);
     // Les vignettes de recrutement sont prêtes avant la première cité.

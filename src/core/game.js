@@ -1,17 +1,28 @@
 // Moteur de règles. Aucune dépendance au DOM : tout est testable sous Node.
 import { generateMap, chebyshev } from './map.js';
-import { FACTIONS, KRAKEN, UNITS, MONSTERS, VESSELS, RESOURCES, BUILDINGS, TECHS, CITY_NAMES, RULES } from './data.js';
+import {
+  FACTIONS, KRAKEN, UNITS, MONSTERS, VESSELS, RESOURCES, BUILDINGS, TECHS, CITY_NAMES, RULES,
+  CITY_REWARDS, RUIN_REWARDS, VETERAN_KILLS,
+} from './data.js';
 import { createRng } from './rng.js';
 
 const TECH_BASE_COST = [0, 4, 6, 9, 14];
 
 export class Game {
-  constructor({ size = 16, players = [{ faction: 0, human: true }, { faction: 1 }], seed, sandbox = false, reveal = false, mapType = 'archipel' } = {}) {
+  constructor({
+    size = 16, players = [{ faction: 0, human: true }, { faction: 1 }], seed, sandbox = false, reveal = false, mapType = 'archipel',
+    online = false,
+  } = {}) {
     this.seed = seed ?? Math.floor(Math.random() * 1e9);
+    // En ligne, la partie continue quand un joueur est éliminé (il regarde).
+    this.online = online;
     // Bac à sable : le joueur humain ne paie rien et n'a pas de limite de
     // fidèles par cité. Carte révélée : il voit toute la carte dès le début.
     this.sandbox = sandbox;
     this.rng = createRng(this.seed ^ 0x9e3779b9);
+    // Hasard réservé à l'IA : seul celui qui la fait jouer (le serveur) s'en
+    // sert, si bien que les règles restent identiques chez tous les joueurs.
+    this.aiRng = createRng(this.seed ^ 0x85ebca6b);
     const map = generateMap({ size, factions: players.length, seed: this.seed, type: mapType });
     this.mapType = map.type;
     this.heart = map.heart; // cœur interdit du Cratère (cases `blocked`), sinon nul
@@ -31,14 +42,18 @@ export class Game {
       t.sink = 0; // vestige de l'ancienne marée, toujours nul : le rendu s'en sert encore
       t.building = null;
       t.regrowAt = 0;
+      t.road = false;
+      t.ruin = !!t.ruin;
     }
     const cult = (def, human) => ({
       ...def,
       human,
       stars: RULES.startStars,
-      techs: new Set(),
+      techs: new Set(def.start ? [def.start] : []), // savoir de départ du culte
       explored: new Set(),
       met: new Set([def.id]), // cultes croisés (pour le registre)
+      peace: new Set(), // cultes avec qui l'on est en paix
+      proposals: new Set(), // propositions de paix reçues
       alive: true,
       kills: 0,
     });
@@ -58,6 +73,15 @@ export class Game {
     }
     for (const f of this.factions) this.checkContacts(f.id);
     this.beginTurn(this.current, { income: false });
+  }
+
+  // Une partie en ligne se reconstruit à l'identique à partir de sa mise en
+  // place (graine, carte, cultes) : c'est ce que le serveur envoie.
+  static fromSetup(setup) {
+    return new Game({
+      size: setup.size, seed: setup.seed, mapType: setup.mapType, online: !!setup.online,
+      players: setup.players.map((p) => ({ faction: p.faction, human: !!p.human })),
+    });
   }
 
   // ---------- Accès ----------
@@ -142,7 +166,12 @@ export class Game {
   // ---------- Villes et territoire ----------
 
   createCity(x, y, owner, capital, { fanal = false } = {}) {
-    const city = { id: this.nextId++, x, y, owner, capital, fanal, level: 1, pop: 0, name: this.names.pop() ?? 'Crique' };
+    const city = {
+      id: this.nextId++, x, y, owner, capital, fanal, level: 1, pop: 0, name: this.names.pop() ?? 'Crique',
+      rewards: [], // niveaux atteints dont la récompense n'est pas encore choisie
+      workshop: false, wall: false, monuments: 0,
+      embassies: [], // cultes qui ont une ambassade ici (capitales seulement)
+    };
     this.cities.push(city);
     const t = this.tile(x, y);
     t.city = city.id;
@@ -165,10 +194,21 @@ export class Game {
 
   income(fid) {
     const liturgy = this.hasTech(fid, 'liturgie') ? 1 : 0;
-    return this.phares(fid).reduce((sum, c) => sum + c.level + (c.capital ? 1 + liturgy : 0), 0);
+    let sum = this.phares(fid).reduce((s, c) => s + c.level + (c.capital ? 1 + liturgy : 0) + (c.workshop ? 1 : 0), 0);
+    // Ambassades : chacune rapporte aux deux cultes, deux fois plus en paix.
+    for (const c of this.cities) {
+      if (c.owner == null) continue;
+      for (const other of c.embassies) {
+        if (other !== fid && c.owner !== fid) continue;
+        const partner = other === fid ? c.owner : other;
+        sum += RULES.embassyIncome * (this.atPeace(fid, partner) ? 2 : 1);
+      }
+    }
+    return sum;
   }
 
-  // Points de lumière : quand la jauge est pleine, le phare monte de niveau.
+  // Points de lumière : quand la jauge est pleine, le phare monte de niveau
+  // et son culte choisira une récompense (voir chooseReward).
   addPop(city, amount) {
     city = this.phareOf(city);
     if (!city) return;
@@ -176,10 +216,64 @@ export class Game {
     while (city.pop >= city.level + 1) {
       city.pop -= city.level + 1;
       city.level++;
-      if (city.level === 2 && city.owner != null) this.faction(city.owner).stars += RULES.levelTwoBonus;
-      if (city.level === 3) this.claimTerritory(city, 2);
+      if (city.owner != null) city.rewards.push(Math.min(city.level, 5));
       this.emit({ type: 'levelup', city });
     }
+  }
+
+  // ---------- Récompenses des phares ----------
+
+  rewardOptions(city) {
+    return city?.rewards.length ? CITY_REWARDS[city.rewards[0]] : [];
+  }
+
+  chooseReward(city, choice) {
+    if (!city || city.owner !== this.current.id || this.result) return false;
+    const option = this.rewardOptions(city).find((o) => o.id === choice);
+    if (!option) return false;
+    city.rewards.shift();
+    const f = this.faction(city.owner);
+    if (choice === 'atelier') city.workshop = true;
+    else if (choice === 'eclaireur') this.sendExplorer(city);
+    else if (choice === 'rempart') city.wall = true;
+    else if (choice === 'tresor') f.stars += 5;
+    else if (choice === 'rayonnement') this.claimTerritory(city, 2);
+    else if (choice === 'monument') city.monuments++;
+    else if (choice === 'avatar') this.spawnNear(city, 'avatar', city.owner);
+    this.emit({ type: 'reward', city, choice });
+    if (choice === 'ferveur') this.addPop(city, 3);
+    return true;
+  }
+
+  // Un éclaireur des brumes erre au hasard et dévoile ce qu'il traverse.
+  sendExplorer(city) {
+    let at = { x: city.x, y: city.y };
+    const path = [at];
+    for (let i = 0; i < 16; i++) {
+      const next = this.around(at.x, at.y).filter((t) => t.terrain !== 'deep' && !t.blocked);
+      if (!next.length) break;
+      at = this.rng.pick(next);
+      path.push({ x: at.x, y: at.y });
+      this.reveal(city.owner, at.x, at.y, 1);
+    }
+    this.emit({ type: 'explorer', city, path });
+    this.checkContacts(city.owner);
+  }
+
+  // Fait apparaître une unité sur la case de `origin` ou à côté (à terre si possible).
+  spawnNear(origin, type, owner) {
+    const spots = [this.tile(origin.x, origin.y), ...this.around(origin.x, origin.y)]
+      .filter((t) => !t.blocked && !this.unitAt(t.x, t.y));
+    const spot = spots.find((t) => t.terrain === 'land') ?? spots[0];
+    if (!spot) return null;
+    const u = {
+      id: this.nextId++, type, owner, x: spot.x, y: spot.y, hp: UNITS[type].hp,
+      vessel: spot.terrain === 'land' ? null : 'barque', home: null, moved: true, attacked: true,
+    };
+    this.units.push(u);
+    this.reveal(owner, spot.x, spot.y, 1);
+    this.emit({ type: 'train', unit: u, city: { x: spot.x, y: spot.y } });
+    return u;
   }
 
   // ---------- Unités ----------
@@ -195,16 +289,35 @@ export class Game {
 
   stats(u) {
     const base = UNITS[u.type] ?? MONSTERS[u.type];
+    const maxHp = base.hp + (u.veteran ? 5 : 0);
     if (u.vessel) {
       const v = VESSELS[u.vessel];
-      return { name: v.name, atk: v.atk, def: v.def, move: v.move, range: v.range, maxHp: base.hp, deep: v.deep };
+      const tide = this.faction(u.owner)?.trait === 'maree' ? 1 : 0; // le Récif navigue plus vite
+      return { name: v.name, atk: v.atk, def: v.def, move: v.move + tide, range: v.range, maxHp, deep: v.deep };
     }
-    return { name: base.name, atk: base.atk, def: base.def, move: base.move, range: base.range, maxHp: base.hp, deep: false };
+    return { name: base.name, atk: base.atk, def: base.def, move: base.move, range: base.range, maxHp, deep: false };
+  }
+
+  // Compétences d'une unité à terre (en bateau, elle n'en a plus).
+  hasSkill(u, skill) {
+    return !u.vessel && (UNITS[u.type]?.skills ?? []).includes(skill);
   }
 
   visionRadius(u) {
     const t = this.tile(u.x, u.y);
-    return t.feature === 'falaise' || u.vessel || u.type === 'guetteur' ? 2 : 1;
+    let r = t.feature === 'falaise' || u.vessel || u.type === 'guetteur' ? 2 : 1;
+    if (this.hasSkill(u, 'clairvoyance')) r = 3;
+    if (this.faction(u.owner)?.trait === 'vision') r++;
+    return r;
+  }
+
+  atPeace(a, b) {
+    return a !== b && !!this.faction(a)?.peace.has(b);
+  }
+
+  // Ennemi : un autre culte avec qui l'on n'est pas en paix (le Kraken l'est toujours).
+  hostile(a, b) {
+    return a !== b && !this.atPeace(a, b);
   }
 
   reveal(fid, x, y, r) {
@@ -231,48 +344,63 @@ export class Game {
     return tile.building === 'port' && tile.owner === fid;
   }
 
-  // Cases atteignables ce tour-ci (parcours en largeur). Les forêts et
-  // montagnes stoppent le déplacement, tout comme embarquer/débarquer et
-  // la zone de contrôle des ennemis.
+  // Cases atteignables ce tour-ci, au coût le plus bas : une case coûte 1,
+  // une demi-case sur une route de son propre territoire. Mangroves et
+  // falaises arrêtent la marche, tout comme embarquer/débarquer et la zone
+  // de contrôle des ennemis.
   reachable(u) {
     const result = new Map();
     if (u.moved) return result;
     const s = this.stats(u);
+    const amphibious = this.hasSkill(u, 'amphibie');
     const key = (x, y) => y * this.size + x;
     const nearEnemy = (x, y) => this.around(x, y).some((t) => {
       const o = this.unitAt(t.x, t.y);
-      return o && o.owner !== u.owner;
+      return o && this.hostile(u.owner, o.owner);
     });
-    const queue = [{ x: u.x, y: u.y, cost: 0, boat: !!u.vessel, stop: false }];
-    const seen = new Set([key(u.x, u.y)]);
-    while (queue.length) {
-      const cur = queue.shift();
+    const paved = (t) => (t.road || (t.city != null && this.city(t.city).owner === u.owner)) && t.owner === u.owner;
+    const best = new Map([[key(u.x, u.y), 0]]);
+    const open = [{ x: u.x, y: u.y, cost: 0, boat: !!u.vessel, stop: false }];
+    while (open.length) {
+      // Le moins coûteux d'abord (les cartes sont petites : un tri suffit).
+      open.sort((a, b) => a.cost - b.cost);
+      const cur = open.shift();
+      if (cur.cost > best.get(key(cur.x, cur.y))) continue;
       if (cur.stop || cur.cost >= s.move) continue;
       if (cur.cost > 0 && nearEnemy(cur.x, cur.y)) continue;
       const from = this.tile(cur.x, cur.y);
       for (const n of this.around(cur.x, cur.y)) {
         const k = key(n.x, n.y);
-        if (seen.has(k) || n.blocked || this.unitAt(n.x, n.y)) continue;
+        if (n.blocked || this.unitAt(n.x, n.y)) continue;
         let stop = false;
         let boat = cur.boat;
+        let step = 1;
         if (n.terrain === 'land') {
           if (!this.canClimb(u, n)) continue;
           if (cur.boat) stop = true;
           if (n.feature) stop = true;
+          if (!cur.boat && from.terrain === 'land' && paved(from) && paved(n)) step = 0.5;
           boat = false;
         } else if (!cur.boat) {
-          // Embarquer : seulement en montant à bord, au port.
-          if (!this.isPortOf(n, u.owner) || !this.hasTech(u.owner, 'navigation')) continue;
-          stop = true;
-          boat = true;
+          // Un amphibie marche sur les hauts-fonds ; les autres embarquent au port.
+          if (amphibious && n.terrain === 'shallow') {
+            boat = false;
+          } else {
+            if (!this.isPortOf(n, u.owner) || !this.hasTech(u.owner, 'navigation')) continue;
+            stop = true;
+            boat = true;
+          }
         } else if (!this.canEnterWater(u, n, true)) {
           continue;
         }
-        seen.add(k);
-        result.set(k, { x: n.x, y: n.y, prev: key(cur.x, cur.y), cost: cur.cost + 1 });
-        queue.push({ x: n.x, y: n.y, cost: cur.cost + 1, boat, stop });
+        const cost = cur.cost + step;
+        if (cost > s.move || cost >= (best.get(k) ?? Infinity)) continue;
+        best.set(k, cost);
+        result.set(k, { x: n.x, y: n.y, prev: key(cur.x, cur.y), cost });
+        open.push({ x: n.x, y: n.y, cost, boat, stop });
       }
     }
+    result.delete(key(u.x, u.y));
     return result;
   }
 
@@ -292,7 +420,7 @@ export class Game {
     u.y = y;
     const t = this.tile(x, y);
     if (t.terrain === 'land') u.vessel = null;
-    else if (!u.vessel) u.vessel = 'barque';
+    else if (!u.vessel && !this.hasSkill(u, 'amphibie')) u.vessel = 'barque';
     u.moved = true;
     this.reveal(u.owner, x, y, this.visionRadius(u));
     this.emit({ type: 'move', unit: u, path });
@@ -300,10 +428,15 @@ export class Game {
     return path;
   }
 
+  // Seuls les fidèles qui savent se retrancher profitent d'un phare (et de
+  // ses remparts) ; mangroves et falaises protègent tout le monde.
   defenseBonus(u) {
     if (u.vessel) return 1;
     const t = this.tile(u.x, u.y);
-    if (t.city != null && this.city(t.city).owner === u.owner) return RULES.cityDefenseBonus;
+    const city = t.city != null ? this.city(t.city) : null;
+    if (city && city.owner === u.owner && this.hasSkill(u, 'retranchement')) {
+      return city.wall ? RULES.wallBonus : RULES.cityDefenseBonus;
+    }
     if (t.feature) return RULES.defenseBonus;
     return 1;
   }
@@ -313,7 +446,7 @@ export class Game {
   unitVisibleTo(fid, u) {
     if (u.owner === fid) return true;
     if (!this.isExplored(fid, u.x, u.y)) return false;
-    if (!this.hasTech(u.owner, 'sourdes')) return true;
+    if (!this.hasTech(u.owner, 'sourdes') && !this.hasSkill(u, 'invisible')) return true;
     return this.unitsOf(fid).some((o) => chebyshev(o, u) <= 1) || this.citiesOf(fid).some((c) => chebyshev(c, u) <= 1);
   }
 
@@ -321,7 +454,7 @@ export class Game {
     if (u.attacked) return [];
     const { range } = this.stats(u);
     return this.units.filter((o) =>
-      o.owner !== u.owner && chebyshev(u, o) <= range && this.unitVisibleTo(u.owner, o));
+      this.hostile(u.owner, o.owner) && chebyshev(u, o) <= range && this.unitVisibleTo(u.owner, o));
   }
 
   // Formule inspirée de Polytopia : la force dépend des PV restants.
@@ -350,10 +483,29 @@ export class Game {
     const ranged = chebyshev(att, def) > 1;
     def.hp -= damage;
     att.attacked = true;
-    att.moved = true;
+    // Repli : l'unité peut encore se déplacer une fois après avoir frappé.
+    if (this.hasSkill(att, 'repli') && !att.escaped) {
+      att.moved = false;
+      att.escaped = true;
+    } else {
+      att.moved = true;
+    }
     this.emit({ type: 'attack', attacker: att, defender: def, damage, ranged });
+    // Éclaboussure : les ennemis voisins de la cible prennent la moitié des dégâts.
+    if (this.hasSkill(att, 'eclaboussure')) {
+      const splash = Math.max(1, Math.round(damage / 2));
+      for (const t of this.around(def.x, def.y)) {
+        const o = this.unitAt(t.x, t.y);
+        if (!o || o === att || !this.hostile(att.owner, o.owner)) continue;
+        o.hp -= splash;
+        this.emit({ type: 'splash', attacker: att, defender: o, damage: splash });
+        if (o.hp <= 0) this.kill(o, att);
+      }
+    }
     if (def.hp <= 0) {
       this.kill(def, att);
+      // Acharnement : après une victoire, l'unité peut frapper de nouveau.
+      if (this.hasSkill(att, 'acharnement') && this.units.includes(att)) att.attacked = false;
       const t = this.tile(def.x, def.y);
       const canFollow = !ranged && this.stats(att).range === 1 && (t.terrain === 'land') === !att.vessel;
       if (canFollow) {
@@ -372,8 +524,12 @@ export class Game {
   }
 
   kill(u, by) {
+    if (!this.units.includes(u)) return;
     this.units = this.units.filter((o) => o !== u);
-    if (by) this.faction(by.owner).kills++;
+    if (by) {
+      this.faction(by.owner).kills++;
+      by.kills = (by.kills ?? 0) + 1; // trois victoires : l'unité peut passer vétéran
+    }
     this.emit({ type: 'death', unit: u });
     // Abattre un tentacule rapporte de l'huile et des points au phare le plus proche.
     if (u.owner === KRAKEN.id && by && by.owner !== KRAKEN.id) {
@@ -387,7 +543,59 @@ export class Game {
 
   canCapture(u) {
     const city = this.cityAt(u.x, u.y);
-    return !!city && city.owner !== u.owner && !u.moved && !u.attacked && !u.vessel;
+    return !!city && city.owner !== u.owner && !this.atPeace(u.owner, city.owner) && !u.moved && !u.attacked && !u.vessel;
+  }
+
+  // ---------- Vétérans ----------
+
+  canPromote(u) {
+    return !!u && !u.veteran && (u.kills ?? 0) >= VETERAN_KILLS && UNITS[u.type] != null;
+  }
+
+  // Promotion : +5 PV maximum et soin complet.
+  promote(u) {
+    if (!u || u.owner !== this.current.id || !this.canPromote(u)) return false;
+    u.veteran = true;
+    u.hp = this.stats(u).maxHp;
+    this.emit({ type: 'promote', unit: u });
+    return true;
+  }
+
+  // ---------- Ruines ----------
+
+  canExplore(u) {
+    return !!u && !!this.tile(u.x, u.y)?.ruin && !u.attacked;
+  }
+
+  // Une troupe fouille la ruine où elle se tient : une récompense au hasard.
+  explore(u) {
+    if (!u || u.owner !== this.current.id || !this.canExplore(u) || this.result) return false;
+    const t = this.tile(u.x, u.y);
+    const f = this.faction(u.owner);
+    t.ruin = false;
+    u.moved = true;
+    u.attacked = true;
+    let reward = this.rng.pick(RUIN_REWARDS);
+    let tech = null;
+    if (reward === 'savoir') {
+      tech = Object.keys(TECHS)
+        .filter((id) => !f.techs.has(id) && (!TECHS[id].req || f.techs.has(TECHS[id].req)) && id !== 'eveil')
+        .sort((a, b) => TECHS[a].tier - TECHS[b].tier || a.localeCompare(b))[0] ?? null;
+      if (!tech) reward = 'huile';
+    }
+    if (reward === 'huile') f.stars += 10;
+    else if (reward === 'savoir') {
+      f.techs.add(tech);
+      this.applyTech(f, tech);
+    } else if (reward === 'fidele') this.spawnNear(u, 'acolyte', u.owner);
+    else if (reward === 'carte') this.reveal(u.owner, u.x, u.y, 4);
+    else if (reward === 'lumiere') {
+      const near = this.phares(u.owner).sort((a, b) => chebyshev(a, u) - chebyshev(b, u))[0];
+      if (near) this.addPop(near, 3);
+    }
+    this.emit({ type: 'ruin', unit: u, reward, tech, x: t.x, y: t.y });
+    this.checkContacts(u.owner);
+    return true;
   }
 
   capture(u) {
@@ -412,6 +620,7 @@ export class Game {
     // Les fanaux seuls ne suffisent pas à garder un culte en vie.
     if (!f.alive || this.phares(fid).length > 0) return;
     f.alive = false;
+    for (const other of this.factions) other.peace.delete(fid);
     for (const c of this.citiesOf(fid)) c.owner = null;
     for (const t of this.tiles) if (t.owner === fid) t.owner = null;
     this.units = this.units.filter((u) => u.owner !== fid);
@@ -424,7 +633,7 @@ export class Game {
     const human = this.factions.find((f) => f.human);
     if (alive.length === 1) {
       this.result = { winner: alive[0].id, reason: 'conquest' };
-    } else if (human && !human.alive) {
+    } else if (!this.online && human && !human.alive) {
       this.result = { winner: null, reason: 'defeat' };
     }
     if (this.result) this.emit({ type: 'gameover', result: this.result });
@@ -452,6 +661,8 @@ export class Game {
     const def = UNITS[type];
     const f = this.faction(city.owner);
     if (!f || f !== this.current) return "Cette cité ne t'appartient pas.";
+    if (!def || def.special) return 'Ce fidèle ne se recrute pas.';
+    if (def.cult != null && def.cult !== f.id) return 'Réservé à un autre culte.';
     if (def.tech && !f.techs.has(def.tech)) return `Nécessite ${TECHS[def.tech].name}.`;
     if (this.unitAt(city.x, city.y)) return 'La cité est occupée.';
     if (!this.isFree(f) && this.unitCount(city) >= this.capacity(city)) {
@@ -478,6 +689,7 @@ export class Game {
   researchError(fid, tech) {
     const f = this.faction(fid);
     const def = TECHS[tech];
+    if (!def) return 'Savoir inconnu.';
     if (f.techs.has(tech)) return 'Déjà maîtrisée.';
     if (def.req && !f.techs.has(def.req)) return `Nécessite ${TECHS[def.req].name}.`;
     if (f.stars < this.techCost(fid, tech)) return 'Pas assez d’huile.';
@@ -609,6 +821,136 @@ export class Game {
     return city;
   }
 
+  // Bâtiments qui se combinent (fumoir, fonderie) : sur une terre nue du
+  // territoire, à côté des ressources qu'ils transforment.
+  comboCount(x, y, type) {
+    const def = BUILDINGS[type];
+    return this.around(x, y).filter((n) => def.near.includes(n.resource)).length;
+  }
+
+  buildError(x, y, type) {
+    const def = BUILDINGS[type];
+    const t = this.tile(x, y);
+    const f = this.current;
+    if (!def?.near) return 'Bâtiment inconnu.';
+    if (!t || t.terrain !== 'land' || t.blocked) return 'Il faut une terre ferme.';
+    if (t.city != null || t.building || t.resource || t.feature) return 'La case doit être nue.';
+    if (t.owner !== f.id) return 'Hors de ton territoire.';
+    if (!f.techs.has(def.tech)) return `Nécessite ${TECHS[def.tech].name}.`;
+    if (!this.comboCount(x, y, type)) return 'Aucune ressource voisine à transformer.';
+    if (!this.isFree(f) && f.stars < def.cost) return 'Pas assez d’huile.';
+    return null;
+  }
+
+  build(x, y, type) {
+    if (this.result || this.buildError(x, y, type)) return false;
+    const def = BUILDINGS[type];
+    const t = this.tile(x, y);
+    const gain = this.comboCount(x, y, type) * def.per;
+    this.spend(this.current, def.cost);
+    t.building = type;
+    this.emit({ type: 'build', kind: type, x, y, amount: gain });
+    this.addPop(this.city(t.region), gain);
+    return true;
+  }
+
+  // Routes : dans son territoire, sur une terre sans mangrove ni falaise.
+  roadError(x, y) {
+    const t = this.tile(x, y);
+    const f = this.current;
+    if (!t || t.terrain !== 'land' || t.blocked) return 'Une route se trace sur la terre ferme.';
+    if (t.road || t.city != null) return 'Il y a déjà un chemin ici.';
+    if (t.feature) return 'Le terrain est trop accidenté.';
+    if (t.owner !== f.id) return 'Hors de ton territoire.';
+    if (!f.techs.has(BUILDINGS.route.tech)) return `Nécessite ${TECHS[BUILDINGS.route.tech].name}.`;
+    if (!this.isFree(f) && f.stars < BUILDINGS.route.cost) return 'Pas assez d’huile.';
+    return null;
+  }
+
+  buildRoad(x, y) {
+    if (this.result || this.roadError(x, y)) return false;
+    this.spend(this.current, BUILDINGS.route.cost);
+    this.tile(x, y).road = true;
+    this.emit({ type: 'build', kind: 'route', x, y });
+    return true;
+  }
+
+  // ---------- Diplomatie ----------
+
+  proposeError(to) {
+    const f = this.current;
+    const other = this.faction(to);
+    if (!other || to === f.id || to === KRAKEN.id || !other.alive) return 'Culte inconnu.';
+    if (!f.met.has(to)) return 'Tu n’as pas encore croisé ce culte.';
+    if (this.atPeace(f.id, to)) return 'Vous êtes déjà en paix.';
+    if (other.proposals.has(f.id)) return 'Ta proposition attend sa réponse.';
+    return null;
+  }
+
+  proposePeace(to) {
+    if (this.result || this.proposeError(to)) return false;
+    const f = this.current;
+    // Si l'autre avait déjà proposé, la paix est conclue.
+    if (f.proposals.has(to)) return this.acceptPeace(to);
+    this.faction(to).proposals.add(f.id);
+    this.emit({ type: 'propose', from: f, to: this.faction(to) });
+    return true;
+  }
+
+  acceptPeace(from) {
+    const f = this.current;
+    if (this.result || !f.proposals.has(from)) return false;
+    f.proposals.delete(from);
+    f.peace.add(from);
+    this.faction(from).peace.add(f.id);
+    this.emit({ type: 'peace', a: f, b: this.faction(from) });
+    return true;
+  }
+
+  declinePeace(from) {
+    const f = this.current;
+    if (this.result || !f.proposals.has(from)) return false;
+    f.proposals.delete(from);
+    this.emit({ type: 'decline', from: this.faction(from), by: f });
+    return true;
+  }
+
+  // Rompre la paix a un prix : les fidèles qui se trouvaient sur les terres
+  // de l'autre culte sont perdus.
+  declareWar(to) {
+    const f = this.current;
+    if (this.result || !this.atPeace(f.id, to)) return false;
+    f.peace.delete(to);
+    this.faction(to).peace.delete(f.id);
+    const lost = this.unitsOf(f.id).filter((u) => this.tile(u.x, u.y).owner === to);
+    this.emit({ type: 'war', a: f, b: this.faction(to), lost: lost.length });
+    for (const u of lost) this.kill(u, null);
+    return true;
+  }
+
+  // Une ambassade dans la capitale d'un culte croisé.
+  embassyError(cityId) {
+    const city = this.city(cityId);
+    const f = this.current;
+    if (!city || !city.capital || city.owner == null || city.owner === f.id) return 'Il faut la capitale d’un autre culte.';
+    if (!f.met.has(city.owner) || !this.isExplored(f.id, city.x, city.y)) return 'Tu ne connais pas encore ce culte.';
+    if (!f.techs.has(BUILDINGS.ambassade.tech)) return `Nécessite ${TECHS[BUILDINGS.ambassade.tech].name}.`;
+    if (city.embassies.includes(f.id)) return 'Tu y as déjà une ambassade.';
+    if (!this.isFree(f) && f.stars < BUILDINGS.ambassade.cost) return 'Pas assez d’huile.';
+    return null;
+  }
+
+  buildEmbassy(cityId) {
+    if (this.result || this.embassyError(cityId)) return false;
+    const city = this.city(cityId);
+    const f = this.current;
+    this.spend(f, BUILDINGS.ambassade.cost);
+    city.embassies.push(f.id);
+    this.reveal(f.id, city.x, city.y, 1);
+    this.emit({ type: 'embassy', city, faction: f });
+    return true;
+  }
+
   // Au port, le bateau monte d'un rang : barque, navire noir, nef abyssale.
   upgradeError(u) {
     const f = this.faction(u.owner);
@@ -637,7 +979,7 @@ export class Game {
   heal(u) {
     if (u.owner !== this.current.id || !this.canHeal(u)) return false;
     const amount = (this.tile(u.x, u.y).owner === u.owner ? RULES.healOwn : RULES.healAway)
-      + (this.hasTech(u.owner, 'processions') ? 2 : 0);
+      + (this.faction(u.owner).trait === 'veille' ? 2 : 0);
     const before = u.hp;
     u.hp = Math.min(this.stats(u).maxHp, u.hp + amount);
     u.moved = true;
@@ -654,6 +996,7 @@ export class Game {
     for (const u of this.unitsOf(f.id)) {
       u.moved = false;
       u.attacked = false;
+      u.escaped = false;
       this.reveal(f.id, u.x, u.y, this.visionRadius(u));
     }
     this.checkContacts(f.id);
@@ -784,7 +1127,7 @@ export class Game {
 
   score(fid) {
     const f = this.faction(fid);
-    const cities = this.citiesOf(fid).reduce((s, c) => s + (c.fanal ? 15 : 20 + c.level * 40), 0);
+    const cities = this.citiesOf(fid).reduce((s, c) => s + (c.fanal ? 15 : 20 + c.level * 40) + c.monuments * RULES.monumentScore, 0);
     return cities + f.techs.size * 25 + this.unitsOf(fid).length * 5 + f.explored.size + f.kills * 10;
   }
 }

@@ -17,7 +17,7 @@ export const TECH_ICONS = {
   sourdes: 'M8 7h8v10H8zM10 4h4v3M4 20L20 4',
   oeil: 'M2 12c3-4 6-6 10-6s7 2 10 6c-3 4-6 6-10 6S5 16 2 12zM10 12a2 2 0 1 0 4 0 2 2 0 1 0-4 0M12 4V2M12 22v-2',
   liturgie: 'M5 5h6c1 0 1 1 1 2v13c0-1-1-2-2-2H5zM19 5h-6c-1 0-1 1-1 2v13c0-1 1-2 2-2h5z',
-  processions: 'M6 20V10M12 20V7M18 20V11M6 8V7M12 5V4M18 9V8M4 20h16',
+  diplomatie: 'M2 11l4-4 4 2 4-2 4 2 4 4M6 7l5 7 2-1 2 1 3-2M9 12l2 2M12 11l2 2',
   sacrifice: 'M12 3c4 5 6 8 6 11a6 6 0 0 1-12 0c0-3 2-6 6-11z',
   eveil: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2',
 };

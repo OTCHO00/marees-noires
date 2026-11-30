@@ -32,7 +32,7 @@ const SKINS = {
 
 // Hauteur de la tête de chaque fidèle (le haut du modèle peut être une
 // perche ou un harpon).
-const HEAD = { acolyte: 0.46, guetteur: 0.88, harponneur: 0.45, gardien: 0.34, mortier: 0.36 };
+const HEAD = { acolyte: 0.46, guetteur: 0.88, harponneur: 0.45, gardien: 0.34, mortier: 0.36, porteflamme: 0.47, plongeur: 0.5, voile: 0.58, avatar: 0.62 };
 
 // Construit un modèle avec la palette du culte `id`, puis lui ajoute ses
 // ornements (`kind` : 'unit', 'vessel', 'city', 'fanal' ; `type` : la troupe).

@@ -22,7 +22,7 @@
       </div>
 
       <div class="corner tr card">
-        <p class="stat-line"><span>Tour</span><b id="turn">1</b><span>/ 30</span></p>
+        <p class="stat-line"><span>Tour</span><b id="turn">1</b><span>/ 30</span><span id="turnTimer" class="turn-timer hidden"></span></p>
         <div id="tideChip" class="tide-line" title="Au tour 5, puis tous les 4 tours, le Kraken frappe une baie annoncée par des remous">
           <span id="tide"></span>
           <svg viewBox="0 0 220 34" width="220" height="34" preserveAspectRatio="none" aria-hidden="true">
@@ -93,6 +93,9 @@
           <span class="mn-dot" aria-hidden="true"></span>
           <button data-go="home" class="on">Accueil</button>
           <button data-go="new">Nouvelle partie</button>
+          <button data-go="online">Jouer en ligne</button>
+          <button data-go="ranking">Classement</button>
+          <button data-go="replays">Rejeux</button>
           <button data-go="sandbox">Bac à sable</button>
           <button data-go="rules">Comment jouer</button>
         </nav>
@@ -111,6 +114,7 @@
           <p class="mn-lede">Trois cultes se disputent un archipel où dort le Kraken. Seuls leurs phares percent encore la brume.</p>
           <div class="mn-actions">
             <button id="menuNew" class="mn-btn primary">Nouvelle partie <svg class="mn-arrow" viewBox="0 0 26 12" width="26" height="12" aria-hidden="true"><path d="M0 6h24M19 1l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.2" /></svg></button>
+            <button id="menuOnlineBtn" class="mn-btn ghost">Jouer en ligne <svg class="mn-arrow" viewBox="0 0 26 12" width="26" height="12" aria-hidden="true"><path d="M0 6h24M19 1l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.2" /></svg></button>
             <button id="menuSandbox" class="mn-btn ghost">Bac à sable <svg class="mn-arrow" viewBox="0 0 26 12" width="26" height="12" aria-hidden="true"><path d="M0 6h24M19 1l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.2" /></svg></button>
             <button class="mn-link" data-rules>Comment jouer</button>
           </div>
@@ -144,6 +148,61 @@
           </div>
         </div>
 
+        <div id="menuOnline" class="mn-view mn-panel ol-panel hidden">
+          <h2 class="mn-h">Jouer en ligne</h2>
+          <div class="ol-me">
+            <label class="mn-label" for="olName">Ton pseudo</label>
+            <input id="olName" class="ol-input" maxlength="20" autocomplete="nickname" />
+            <span id="olElo" class="ol-elo"></span>
+            <span id="olStatus" class="ol-status">Connexion…</span>
+          </div>
+          <p id="olFlash" class="ol-flash hidden" role="status"></p>
+          <div id="olRoom" class="ol-room hidden"></div>
+          <div id="olLobbyTools">
+            <div class="ol-quick">
+              <button id="olQuick" class="mn-btn primary">Partie rapide</button>
+              <p id="olQueue" class="mn-intro">Deux joueurs de niveau proche et une IA. Partie classée.</p>
+            </div>
+            <div class="ol-split">
+              <section>
+                <h3 class="mn-label">Salons</h3>
+                <div id="olRooms" class="ol-list"></div>
+              </section>
+              <form id="olCreate" class="ol-create">
+                <h3 class="mn-label">Créer un salon</h3>
+                <label>Nom<input name="name" class="ol-input" maxlength="32" placeholder="Salon de la brume" /></label>
+                <label>Carte<select name="map" id="olMapSelect" class="ol-input"></select></label>
+                <label>Taille<select name="size" class="ol-input"><option value="16">Petite</option><option value="20" selected>Moyenne</option><option value="24">Grande</option></select></label>
+                <label>Cultes<select name="players" class="ol-input"><option value="2">2</option><option value="3" selected>3</option></select></label>
+                <label>Temps par tour<select name="time" class="ol-input"><option value="60">1 min</option><option value="90" selected>1 min 30</option><option value="120">2 min</option><option value="180">3 min</option></select></label>
+                <label class="ol-checkline"><input type="checkbox" name="ai" checked /> L’IA prend les places vides</label>
+                <button class="mn-btn ghost" type="submit">Créer le salon</button>
+              </form>
+            </div>
+          </div>
+          <div class="mn-actions">
+            <button class="mn-btn ghost" data-back><svg class="mn-arrow back" viewBox="0 0 26 12" width="26" height="12" aria-hidden="true"><path d="M26 6H2M7 1L2 6l5 5" fill="none" stroke="currentColor" stroke-width="1.2" /></svg> Retour</button>
+          </div>
+        </div>
+
+        <div id="menuRanking" class="mn-view mn-panel hidden">
+          <h2 class="mn-h">Classement</h2>
+          <p class="mn-intro">Elo des joueurs, mis à jour à la fin de chaque partie classée (au moins deux joueurs humains).</p>
+          <table id="olRanking" class="mn-scores ol-ranking"></table>
+          <div class="mn-actions">
+            <button class="mn-btn ghost" data-back><svg class="mn-arrow back" viewBox="0 0 26 12" width="26" height="12" aria-hidden="true"><path d="M26 6H2M7 1L2 6l5 5" fill="none" stroke="currentColor" stroke-width="1.2" /></svg> Retour</button>
+          </div>
+        </div>
+
+        <div id="menuReplays" class="mn-view mn-panel hidden">
+          <h2 class="mn-h">Rejeux</h2>
+          <p class="mn-intro">Les dernières parties en ligne, à revoir action par action.</p>
+          <div id="olReplays" class="ol-list"></div>
+          <div class="mn-actions">
+            <button class="mn-btn ghost" data-back><svg class="mn-arrow back" viewBox="0 0 26 12" width="26" height="12" aria-hidden="true"><path d="M26 6H2M7 1L2 6l5 5" fill="none" stroke="currentColor" stroke-width="1.2" /></svg> Retour</button>
+          </div>
+        </div>
+
         <div id="menuRulesPanel" class="mn-view mn-panel hidden">
           <h2 class="mn-h">Comment jouer</h2>
           <dl class="mn-rules">
@@ -153,6 +212,11 @@
             <dt>Fidèles</dt><dd>Appelle des fidèles dans tes phares et apprends les savoirs interdits.</dd>
             <dt>Kraken</dt><dd>Au tour 5, puis tous les 4 tours, des remous annoncent une baie. Au tour suivant, le Kraken y frappe et laisse des tentacules.</dd>
             <dt>Mer</dt><dd>Bâtis un port pour prendre la mer ; au port, la barque devient navire noir, puis nef abyssale.</dd>
+            <dt>Phares</dt><dd>À chaque niveau, ton phare t'offre un choix : atelier ou éclaireur, remparts ou trésor, rayonnement ou ferveur, monument ou avatar.</dd>
+            <dt>Troupes</dt><dd>Chacune a sa compétence (repli, acharnement, éclaboussure…) ; trois victoires en font un vétéran.</dd>
+            <dt>Ruines</dt><dd>Fouille-les pour de l'huile, un savoir oublié, un fidèle ou une carte.</dd>
+            <dt>Diplomatie</dt><dd>Propose la paix depuis le registre ; avec les Pactes, bâtis des ambassades dans les capitales voisines.</dd>
+            <dt>En ligne</dt><dd>Salons, partie rapide, classement Elo, rejeux et mode spectateur.</dd>
             <dt>Victoire</dt><dd>Éteins tous les autres cultes, réveille le Dormeur, ou finis en tête au tour 30.</dd>
           </dl>
           <p class="mn-keys"><span><kbd>Glisser</kbd> déplacer</span><span><kbd>Molette</kbd> zoom</span><span><kbd>Entrée</kbd> fin du tour</span><span><kbd>T</kbd> savoirs</span><span><kbd>Tab</kbd> unité suivante</span><span><kbd>Échap</kbd> désélectionner</span></p>
@@ -163,11 +227,21 @@
       </main>
     </section>
 
+    <div id="replayBar" class="replay-bar hidden" role="toolbar" aria-label="Contrôles du rejeu">
+      <button class="btn" data-r="restart">Début</button>
+      <button class="btn btn-accent" data-r="play">Pause</button>
+      <button class="btn" data-r="step">Pas</button>
+      <button class="btn" data-r="turn">Tour suivant</button>
+      <button class="btn" data-r="speed">×1</button>
+      <div class="r-track"><div class="r-fill"></div><span class="r-progress"></span></div>
+    </div>
+
     <section id="endScreen" class="mn-end hidden">
       <div class="mn-end-card">
         <h1 id="endTitle" class="mn-h"></h1>
         <p class="mn-intro" id="endReason"></p>
         <table id="scoreTable" class="mn-scores"></table>
+        <div id="endActions" class="mn-actions"></div>
         <button id="restartBtn" class="mn-btn primary">Nouvelle partie <svg class="mn-arrow" viewBox="0 0 26 12" width="26" height="12" aria-hidden="true"><path d="M0 6h24M19 1l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.2" /></svg></button>
       </div>
     </section>

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { Game } from '../src/core/game.js';
 import { generateMap } from '../src/core/map.js';
 import { aiTurn } from '../src/core/ai.js';
+import { applyAction } from '../src/core/actions.js';
 
 const players = [{ faction: 0, human: true }, { faction: 1 }, { faction: 2 }];
 
@@ -220,7 +221,7 @@ test('les savoirs de la Foi et de la Lumière ont un effet', () => {
   const before = g.income(f.id);
   assert.ok(g.research('liturgie'));
   assert.equal(g.income(f.id), before + 1);
-  for (const t of ['guet', 'fanaux', 'sourdes', 'oeil']) assert.ok(g.research(t), t);
+  for (const t of ['fanaux', 'sourdes', 'oeil']) assert.ok(g.research(t), t); // la Lanterne démarre avec le Guet
   assert.equal(f.explored.size, 16 * 16);
 });
 
@@ -228,7 +229,7 @@ test('le sacrifice rapporte de l’huile et l’Éveil fait gagner', () => {
   const g = new Game({ size: 16, players, seed: 13 });
   const f = g.current;
   f.stars = 500;
-  for (const t of ['liturgie', 'processions', 'sacrifice']) assert.ok(g.research(t), t);
+  for (const t of ['liturgie', 'diplomatie', 'sacrifice']) assert.ok(g.research(t), t);
   const u = g.unitsOf(f.id)[0];
   u.moved = false;
   u.attacked = false;
@@ -252,4 +253,247 @@ test('le cœur du Cratère est infranchissable, mais un anneau d’eau l’entou
     Object.assign(u, { x: ring[0].x, y: ring[0].y, vessel: 'nef', moved: false });
     for (const step of g.reachable(u).values()) assert.ok(!g.tile(step.x, step.y).blocked);
   }
+});
+
+// État comparable d'une partie : ce qui doit être identique chez tous les joueurs.
+function snapshot(g) {
+  return JSON.stringify({
+    turn: g.turn,
+    current: g.current.id,
+    result: g.result,
+    units: g.units.map((u) => [u.id, u.type, u.owner, u.x, u.y, u.hp, u.vessel]),
+    cities: g.cities.map((c) => [c.id, c.owner, c.level, c.pop]),
+    factions: g.factions.map((f) => [f.id, f.stars, [...f.techs].sort(), f.alive]),
+    tiles: g.tiles.map((t) => [t.terrain, t.resource, t.owner, t.building, t.regrowAt]),
+  });
+}
+
+test('une partie se rejoue à l’identique à partir de sa graine et de ses actions', () => {
+  const settings = { size: 16, players: [{ faction: 0 }, { faction: 1 }, { faction: 2 }], seed: 21, mapType: 'atolls' };
+  const g = new Game(settings);
+  const log = [];
+  for (let i = 0; i < 40 && !g.result; i++) {
+    for (const step of aiTurn(g)) log.push(step.action);
+    applyAction(g, { kind: 'end' });
+    log.push({ kind: 'end' });
+  }
+  // Les actions passent par du JSON, comme sur le réseau.
+  const replay = new Game(settings);
+  for (const a of JSON.parse(JSON.stringify(log))) assert.ok(applyAction(replay, a), JSON.stringify(a));
+  assert.equal(snapshot(replay), snapshot(g));
+});
+
+test('une action d’un joueur qui n’a pas la main est refusée', () => {
+  const g = new Game({ size: 16, players, seed: 5 });
+  const other = g.unitsOf(1)[0];
+  const n = [...g.reachable({ ...other, moved: false }).values()][0];
+  assert.equal(applyAction(g, { kind: 'move', unit: other.id, x: n?.x ?? 0, y: n?.y ?? 0 }), false);
+  assert.equal(applyAction(g, { kind: 'move', unit: 99999, x: 0, y: 0 }), false);
+  assert.equal(applyAction(g, { kind: 'inconnue' }), false);
+});
+
+// ---------- Règles inspirées de Polytopia ----------
+
+// Une case de terre nue libre à côté de `p` (préparée si besoin).
+function plainNear(g, p, { owner } = {}) {
+  const t = g.around(p.x, p.y).find((n) => n.city == null && !g.unitAt(n.x, n.y) && !n.blocked);
+  Object.assign(t, { terrain: 'land', feature: null, resource: null, building: null, ruin: false });
+  if (owner != null) t.owner = owner;
+  return t;
+}
+
+test('chaque niveau de phare offre un choix de récompense', () => {
+  const g = new Game({ size: 16, players, seed: 11 });
+  const f = g.current;
+  const cap = g.citiesOf(f.id)[0];
+  const income = g.income(f.id);
+  g.addPop(cap, 2);
+  assert.equal(cap.level, 2);
+  assert.deepEqual(g.rewardOptions(cap).map((o) => o.id), ['atelier', 'eclaireur']);
+  assert.ok(!applyAction(g, { kind: 'reward', city: cap.id, choice: 'tresor' }), 'pas une option de ce niveau');
+  assert.ok(applyAction(g, { kind: 'reward', city: cap.id, choice: 'atelier' }));
+  assert.equal(g.income(f.id), income + 2, 'niveau 2 et atelier');
+  g.addPop(cap, 3);
+  const stars = f.stars;
+  assert.ok(applyAction(g, { kind: 'reward', city: cap.id, choice: 'tresor' }));
+  assert.equal(f.stars, stars + 5);
+});
+
+test('un phare de niveau 5 peut appeler un avatar', () => {
+  const g = new Game({ size: 16, players, seed: 11 });
+  const cap = g.citiesOf(0)[0];
+  cap.level = 4;
+  g.addPop(cap, 5);
+  assert.equal(g.rewardOptions(cap)[1].id, 'avatar');
+  const n = g.units.length;
+  assert.ok(applyAction(g, { kind: 'reward', city: cap.id, choice: 'avatar' }));
+  assert.equal(g.units.length, n + 1);
+  assert.equal(g.units.at(-1).type, 'avatar');
+});
+
+test('vétéran après trois victoires : +5 PV et soin complet', () => {
+  const g = new Game({ size: 16, players, seed: 5 });
+  const u = g.unitsOf(0)[0];
+  u.kills = 3;
+  u.hp = 3;
+  assert.ok(applyAction(g, { kind: 'promote', unit: u.id }));
+  assert.equal(g.stats(u).maxHp, 15);
+  assert.equal(u.hp, 15);
+  assert.ok(!g.canPromote(u));
+});
+
+test('repli, acharnement, éclaboussure et retranchement', () => {
+  const g = new Game({ size: 16, players, seed: 5 });
+  const me = g.unitsOf(0)[0];
+  const foe = g.unitsOf(1)[0];
+  // Repli : le guetteur peut bouger après avoir frappé.
+  me.type = 'guetteur';
+  const spot = plainNear(g, me);
+  Object.assign(foe, { x: spot.x, y: spot.y, hp: 10 });
+  g.reveal(0, me.x, me.y, 2);
+  g.attack(me, foe);
+  assert.equal(me.moved, false);
+  // Acharnement : le harponneur frappe de nouveau après une victoire.
+  me.type = 'harponneur';
+  Object.assign(me, { attacked: false, moved: false });
+  Object.assign(foe, { hp: 1 });
+  if (!g.units.includes(foe)) g.units.push(foe);
+  g.attack(me, foe);
+  assert.equal(me.attacked, false);
+  // Éclaboussure : les voisins de la cible sont touchés aussi.
+  const g2 = new Game({ size: 16, players, seed: 5 });
+  const m = g2.unitsOf(0)[0];
+  m.type = 'mortier';
+  const target = g2.unitsOf(1)[0];
+  const t1 = plainNear(g2, m);
+  Object.assign(target, { x: t1.x, y: t1.y });
+  const t2 = plainNear(g2, target);
+  const other = { ...target, id: 999, x: t2.x, y: t2.y, hp: 10 };
+  g2.units.push(other);
+  g2.reveal(0, m.x, m.y, 3);
+  g2.attack(m, target);
+  assert.ok(other.hp < 10 || !g2.units.includes(other));
+  // Retranchement : seuls ceux qui savent se retrancher profitent du phare.
+  const cap = g2.citiesOf(0)[0];
+  const guard = { id: 1000, type: 'gardien', owner: 0, x: cap.x, y: cap.y, hp: 15, vessel: null };
+  const scout = { ...guard, type: 'guetteur' };
+  assert.equal(g2.defenseBonus(guard), 1.5);
+  assert.equal(g2.defenseBonus(scout), 1);
+  cap.wall = true;
+  assert.equal(g2.defenseBonus(guard), 4);
+});
+
+test('chaque culte a son savoir de départ, son avantage et son unité', () => {
+  const g = new Game({ size: 16, players: [{ faction: 0, human: true }, { faction: 1 }, { faction: 2 }], seed: 5, sandbox: true });
+  assert.ok(g.faction(0).techs.has('guet'));
+  assert.ok(g.faction(1).techs.has('navigation'));
+  assert.ok(g.faction(2).techs.has('liturgie'));
+  const cap = g.citiesOf(0)[0];
+  g.unitAt(cap.x, cap.y).x += 1;
+  assert.match(g.trainError(cap, 'plongeur'), /autre culte/);
+  assert.equal(g.trainError(cap, 'porteflamme'), null);
+  assert.match(g.trainError(cap, 'avatar'), /ne se recrute pas/);
+  // La Lanterne voit plus loin ; le Porte-Fanal voit à trois cases (+1).
+  const u = g.unitsOf(0)[0];
+  assert.equal(g.visionRadius({ ...u, type: 'acolyte' }), 2);
+  assert.equal(g.visionRadius({ ...u, type: 'porteflamme' }), 4);
+  // Le Voilé n'apparaît qu'au contact.
+  const veiled = { id: 2000, type: 'voile', owner: 2, x: u.x + 2, y: u.y, hp: 8, vessel: null };
+  g.units.push(veiled);
+  g.reveal(0, u.x, u.y, 3);
+  assert.equal(g.unitVisibleTo(0, veiled), false);
+});
+
+test('le plongeur marche sur les hauts-fonds sans bateau', () => {
+  const g = new Game({ size: 16, players: [{ faction: 1, human: true }, { faction: 0 }, { faction: 2 }], seed: 2 });
+  const u = g.unitsOf(1)[0];
+  u.type = 'plongeur';
+  const water = g.around(u.x, u.y).find((t) => !g.unitAt(t.x, t.y));
+  Object.assign(water, { terrain: 'shallow', building: null, feature: null });
+  assert.ok(g.reachable(u).has(water.y * g.size + water.x));
+  assert.ok(g.moveUnit(u, water.x, water.y));
+  assert.equal(u.vessel, null);
+});
+
+test('une ruine fouillée donne une récompense', () => {
+  const g = new Game({ size: 16, players, seed: 6 });
+  const u = g.unitsOf(0)[0];
+  const t = plainNear(g, u);
+  t.ruin = true;
+  standOn(g, u, t);
+  const before = JSON.stringify([g.faction(0).stars, [...g.faction(0).techs], g.units.length, g.faction(0).explored.size]);
+  let reward = null;
+  g.on((e) => { if (e.type === 'ruin') reward = e.reward; });
+  assert.ok(applyAction(g, { kind: 'explore', unit: u.id }));
+  assert.ok(reward);
+  assert.equal(t.ruin, false);
+  const cap = g.citiesOf(0)[0];
+  const after = JSON.stringify([g.faction(0).stars, [...g.faction(0).techs], g.units.length, g.faction(0).explored.size]);
+  assert.ok(after !== before || cap.pop > 0, `la récompense ${reward} change quelque chose`);
+});
+
+test('un fumoir rapporte selon les ressources voisines', () => {
+  const g = new Game({ size: 16, players, seed: 11, sandbox: true });
+  const f = g.current;
+  const cap = g.citiesOf(f.id)[0];
+  const spot = plainNear(g, cap, { owner: f.id });
+  spot.region = cap.id;
+  for (const n of g.around(spot.x, spot.y)) if (n.resource === 'ferme' || n.resource === 'banc' || n.resource === 'nacre') n.resource = null;
+  const near = g.around(spot.x, spot.y).filter((n) => n.city == null && n !== spot).slice(0, 2);
+  for (const n of near) Object.assign(n, { terrain: 'land', resource: 'ferme', feature: null });
+  assert.match(g.buildError(spot.x, spot.y, 'fumoir'), /Pêche aveugle/);
+  f.techs.add('peche');
+  let gain = 0;
+  g.on((e) => { if (e.type === 'build') gain = e.amount; });
+  assert.ok(applyAction(g, { kind: 'build', x: spot.x, y: spot.y, type: 'fumoir' }));
+  assert.equal(spot.building, 'fumoir');
+  assert.equal(gain, g.comboCount(spot.x, spot.y, 'fumoir'));
+  assert.ok(gain >= 2);
+});
+
+test('une route double la vitesse dans le territoire', () => {
+  const g = new Game({ size: 16, players, seed: 11, sandbox: true });
+  const f = g.current;
+  const cap = g.citiesOf(f.id)[0];
+  const u = g.unitsOf(f.id)[0];
+  const a = plainNear(g, cap, { owner: f.id });
+  const b = g.around(a.x, a.y).find((n) => n.city == null && n !== a && Math.max(Math.abs(n.x - cap.x), Math.abs(n.y - cap.y)) === 2);
+  Object.assign(b, { terrain: 'land', feature: null, owner: f.id, resource: null });
+  standOn(g, u, cap);
+  f.techs.add('cultures');
+  assert.ok(!g.reachable(u).has(b.y * g.size + b.x));
+  assert.ok(applyAction(g, { kind: 'road', x: a.x, y: a.y }));
+  assert.ok(applyAction(g, { kind: 'road', x: b.x, y: b.y }));
+  assert.ok(g.reachable(u).has(b.y * g.size + b.x), 'deux demi-cases de route');
+});
+
+test('paix, ambassade et rupture', () => {
+  const g = new Game({ size: 16, players, seed: 5, sandbox: true });
+  const me = g.faction(0);
+  const other = g.faction(1);
+  me.met.add(1);
+  other.met.add(0);
+  assert.ok(applyAction(g, { kind: 'propose', to: 1 }));
+  assert.ok(other.proposals.has(0));
+  // L'autre culte accepte à son tour.
+  g.currentIndex = 1;
+  assert.ok(applyAction(g, { kind: 'accept', from: 0 }));
+  assert.ok(g.atPeace(0, 1) && g.atPeace(1, 0));
+  // En paix, on ne peut plus s'attaquer.
+  const a = g.unitsOf(1)[0];
+  const b = g.unitsOf(0)[0];
+  b.x = a.x + 1;
+  b.y = a.y;
+  a.attacked = false;
+  assert.equal(g.attackTargets(a).includes(b), false);
+  // Ambassade dans la capitale du culte 0.
+  me.techs.add('liturgie');
+  other.techs.add('diplomatie');
+  other.stars = 50;
+  g.reveal(1, g.citiesOf(0)[0].x, g.citiesOf(0)[0].y, 1);
+  const income = g.income(0);
+  assert.ok(applyAction(g, { kind: 'embassy', city: g.citiesOf(0)[0].id }));
+  assert.equal(g.income(0), income + 4, '+2 doublé par la paix');
+  assert.ok(applyAction(g, { kind: 'war', to: 0 }));
+  assert.ok(!g.atPeace(0, 1));
 });

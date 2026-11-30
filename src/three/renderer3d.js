@@ -23,7 +23,7 @@ const ELEV = (35.264 * Math.PI) / 180;
 // Modèle d’une case (terre, décor, ressource, port), avant fusion. Sert au
 // plateau et aux vignettes de l’interface ; `null` pour l’eau vide.
 // `spent` : un jardin ou une mine qui repousse.
-export function tileModel(t, seed, { spent = false } = {}) {
+export function tileModel(t, seed, { spent = false, links = [] } = {}) {
   const root = new THREE.Group();
   if (t.terrain === 'land') {
     root.add(M.landBlock(seed, { sink: t.sink || 0 }));
@@ -37,12 +37,17 @@ export function tileModel(t, seed, { spent = false } = {}) {
     if (t.resource === 'basalte') deco.add(M.basalte(seed));
     if (t.resource === 'ferme') deco.add(M.ferme(seed, { spent }));
     if (t.resource === 'mine') deco.add(M.mine(seed, { spent }));
-    if (!t.feature && !t.resource && t.city == null && !t.sink) {
+    if (t.road) deco.add(B.road(links, seed));
+    if (t.ruin) deco.add(B.ruinSite(seed));
+    if (t.building === 'fumoir') deco.add(B.fumoirBuilding('#F5C26B', seed));
+    if (t.building === 'fonderie') deco.add(B.fonderieBuilding('#F5C26B', seed));
+    if (!t.feature && !t.resource && !t.ruin && !t.building && !t.road && t.city == null && !t.sink) {
       const prop = themeProp(seed);
       if (prop) deco.add(prop);
     }
     root.add(deco);
-  } else if (t.resource || t.building) {
+  } else if (t.resource || t.building || t.ruin) {
+    if (t.ruin) root.add(B.ruinSite(seed, { water: true }));
     if (t.resource === 'nacre') root.add(M.nacre(seed));
     if (t.resource === 'banc') root.add(M.banc(seed));
     if (t.building === 'port') root.add(B.port('#F5C26B', seed));
@@ -288,11 +293,23 @@ export class Renderer3D {
 
   tileKey(t) {
     if (!this.visible(t.x, t.y)) return 'fog';
-    return `${t.terrain}|${t.feature}|${t.resource}|${t.building}|${t.regrowAt > this.game.turn}|${t.city != null}`;
+    return `${t.terrain}|${t.feature}|${t.resource}|${t.building}|${t.regrowAt > this.game.turn}|${t.city != null}|${t.ruin}|${t.road ? this.roadLinks(t).join(';') : ''}`;
+  }
+
+  // Voisins reliés par la route (autres routes et phares).
+  roadLinks(t) {
+    const out = [];
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const n = (dx || dy) && this.game.tile(t.x + dx, t.y + dy);
+        if (n && n.terrain === 'land' && (n.road || n.city != null)) out.push([dx, dy]);
+      }
+    }
+    return out;
   }
 
   buildTile(t, i) {
-    const root = tileModel(t, i * 7 + 3, { spent: t.regrowAt > this.game.turn });
+    const root = tileModel(t, i * 7 + 3, { spent: t.regrowAt > this.game.turn, links: t.road ? this.roadLinks(t) : [] });
     if (!root) return null;
     const baked = M.bake(root);
     baked.position.set(t.x, 0, t.y);
@@ -315,7 +332,7 @@ export class Renderer3D {
   syncCities() {
     for (const city of this.game.cities) {
       const vis = this.visible(city.x, city.y);
-      const key = `${vis}|${city.owner}|${city.level}|${city.capital}|${city.fanal}`;
+      const key = `${vis}|${city.owner}|${city.level}|${city.capital}|${city.fanal}|${city.wall}|${city.monuments}|${city.embassies.join(',')}`;
       let rec = this.cityObjs.get(city.id);
       if (rec?.key === key) continue;
       if (rec?.group) this.drop(rec.group);
@@ -337,6 +354,12 @@ export class Renderer3D {
         : f ? withSkin(f.id, 'city', () => B.city({ level: city.level, capital: city.capital, color: f.color, light: f.light, seed: city.id }), opts) : M.sanctuary();
       // Un ornement propre à la carte autour des cités qui ont grandi.
       if (f && !city.fanal && city.level >= 2 && this.theme.cityDecor) model.add(this.theme.cityDecor(city.id * 3 + 1));
+      if (f && (city.wall || city.monuments || city.embassies.length)) {
+        model.add(B.cityExtras({
+          wall: city.wall, monuments: city.monuments, seed: city.id,
+          embassies: city.embassies.map((id) => this.game.faction(id)?.color ?? '#e7e2d6'),
+        }));
+      }
       rec.group = this.adopt(M.bake(model));
       if (rec.group.userData.anims.length) this.animated.add(rec.group);
       rec.group.position.set(city.x, 0, city.y);
@@ -353,7 +376,7 @@ export class Renderer3D {
 
   unitKey(u) {
     const spent = this.game.current.id === u.owner && u.moved && u.attacked;
-    return `${u.type}|${u.vessel}|${u.owner}|${spent}`;
+    return `${u.type}|${u.vessel}|${u.owner}|${!!u.veteran}|${spent}`;
   }
 
   buildUnit(u, spent) {
@@ -449,6 +472,7 @@ export class Renderer3D {
         rec.plate.style.setProperty('--c', f.color);
         rec.plate.classList.toggle('low', u.hp / maxHp <= 0.35);
         rec.plate.classList.toggle('spent', key.endsWith('true'));
+        rec.plate.classList.toggle('vet', !!u.veteran);
         rec.plateKey = plateKey;
       }
       const plateY = u.vessel ? 0.95 : u.type === 'tentacule' ? 0.98 : u.type === 'gardien' ? 0.62 : 0.58;
@@ -553,13 +577,32 @@ export class Renderer3D {
       this.addFloat(d.x, d.y, `−${e.damage}`, '#e58c7a', this.impactAt - now);
     } else if (e.type === 'death') {
       this.deathAt.set(e.unit.id, Math.max(now, this.impactAt));
+    } else if (e.type === 'splash') {
+      this.shakes.set(e.defender.id, this.impactAt);
+      this.plateHold.set(e.defender.id, this.impactAt);
+      this.addFloat(e.defender.x, e.defender.y, `−${e.damage}`, '#e58c7a', Math.max(0, this.impactAt - now) + 80);
+    } else if (e.type === 'promote') {
+      this.addFloat(e.unit.x, e.unit.y, 'Vétéran', '#e7e2d6');
+    } else if (e.type === 'ruin') {
+      const label = { huile: '+10 huile', savoir: 'Savoir oublié', fidele: 'Un fidèle', carte: 'Carte révélée', lumiere: '+3 lumière' }[e.reward];
+      this.addFloat(e.x, e.y, label, '#e7e2d6');
+      this.dirty.tiles = true;
+    } else if (e.type === 'reward') {
+      this.addFloat(e.city.x, e.city.y, { atelier: 'Atelier', eclaireur: 'Éclaireur', rempart: 'Remparts', tresor: '+5 huile', rayonnement: 'Rayonnement', ferveur: 'Ferveur', monument: 'Monument', avatar: 'Avatar' }[e.choice], '#e7e2d6');
+      this.dirty.cities = this.dirty.borders = true;
+    } else if (e.type === 'embassy') {
+      this.addFloat(e.city.x, e.city.y, 'Ambassade', e.faction.color);
+      this.dirty.cities = true;
+    } else if (e.type === 'peace' || e.type === 'war') {
+      this.dirty.borders = true;
     } else if (e.type === 'heal') {
       this.addFloat(e.unit.x, e.unit.y, `+${e.amount}`, '#8fc9a0');
     } else if (e.type === 'harvest') {
       this.addFloat(e.x, e.y, `+${e.amount} lumière`, '#e7e2d6');
       this.dirty.tiles = true;
     } else if (e.type === 'build') {
-      this.addFloat(e.x, e.y, e.kind === 'port' ? 'Port bâti' : 'Fanal allumé', '#e7e2d6');
+      const label = { port: 'Port bâti', fanal: 'Fanal allumé', route: 'Route', fumoir: `Fumoir +${e.amount}`, fonderie: `Fonderie +${e.amount}` }[e.kind];
+      this.addFloat(e.x, e.y, label ?? 'Bâti', '#e7e2d6');
       this.dirty.tiles = this.dirty.cities = this.dirty.borders = true;
     } else if (e.type === 'meet') {
       this.dirty.cities = true;

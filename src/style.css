@@ -657,6 +657,116 @@ b {
 }
 
 /* Recrutement : une ligne par fidèle, son portrait, ses forces, son prix. */
+/* Compétences, rang et améliorations : de petites étiquettes à filet. */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0;
+}
+
+.chip {
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  cursor: default;
+}
+
+.chip.vet {
+  color: var(--ink);
+  background: var(--text);
+  border-color: var(--text);
+}
+
+.chip.faint {
+  color: var(--muted);
+  border-color: var(--line);
+}
+
+/* Récompense d'un phare qui grandit : deux choix côte à côte. */
+.rewards {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.reward {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  text-align: left;
+  font-family: var(--font);
+  color: var(--text);
+  background: var(--well);
+  border: 1px solid var(--action);
+  cursor: pointer;
+  transition: background 0.3s var(--ease);
+}
+
+.reward:hover:not(:disabled) {
+  background: rgba(232, 163, 61, 0.1);
+}
+
+.reward:disabled {
+  cursor: not-allowed;
+  border-color: var(--line);
+}
+
+.reward .name {
+  font-family: var(--display);
+  font-size: 17px;
+}
+
+.reward .mini {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+/* Diplomatie dans le registre. */
+.reg-dip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.reg-dip .peace {
+  color: var(--ok);
+}
+
+.reg-dip .war {
+  color: var(--danger);
+}
+
+.link-btn {
+  padding: 0;
+  font: inherit;
+  font-weight: 500;
+  color: var(--text);
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--line-strong);
+  cursor: pointer;
+}
+
+.link-btn.accent {
+  color: var(--action);
+  border-color: var(--action);
+}
+
+.link-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 .recruits {
   display: flex;
   flex-direction: column;
@@ -1173,6 +1283,11 @@ b {
   outline-offset: -1px;
 }
 
+/* Vétéran : un liseré clair au-dessus de la plaque. */
+.plate.vet {
+  box-shadow: 0 -3px 0 var(--text);
+}
+
 .clabel {
   --c: var(--muted);
   display: flex;
@@ -1315,5 +1430,69 @@ b {
   *::after {
     animation: none !important;
     transition: none !important;
+  }
+}
+
+/* ---------- En ligne : minuteur du tour et barre de rejeu ---------- */
+
+.turn-timer {
+  margin-left: 12px;
+  font-family: var(--display);
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.turn-timer.urgent {
+  color: var(--danger);
+}
+
+.replay-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  z-index: 12;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.replay-bar .r-track {
+  position: relative;
+  width: 220px;
+  height: 36px;
+  border: 1px solid var(--line);
+}
+
+.replay-bar .r-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0;
+  background: rgba(232, 163, 61, 0.18);
+}
+
+.replay-bar .r-progress {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 100%;
+  font-size: 12px;
+  color: var(--text);
+}
+
+@media (max-width: 860px) {
+  .replay-bar {
+    left: 8px;
+    right: 8px;
+    transform: none;
+    flex-wrap: wrap;
+  }
+
+  .replay-bar .r-track {
+    width: 100%;
   }
 }

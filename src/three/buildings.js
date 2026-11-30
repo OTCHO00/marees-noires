@@ -342,3 +342,116 @@ export function fanal({ color = '#E8A33D', light = '#F5C26B', seed = 1 } = {}) {
   g.add(lamp);
   return g;
 }
+
+// ---------- Ruines, routes, fumoir, fonderie ----------
+
+// Une ruine à fouiller : arches brisées et une lueur pâle qui appelle.
+export function ruinSite(seed, { water = false } = {}) {
+  const r = rng(seed * 3 + 1);
+  const g = new THREE.Group();
+  const base = water ? WATER_LEVEL - 0.05 : LAND_TOP;
+  for (const [x, z, h, rot] of [[-0.12, -0.05, 0.3, 0.2], [0.12, 0.04, 0.22, -0.3], [0.0, 0.16, 0.16, 1.2]]) {
+    const pillar = mesh(jitter(new THREE.BoxGeometry(0.07, h, 0.07, 1, 2, 1), 0.01, seed + x * 10), mat(C.stone), x, base + h / 2, z);
+    pillar.rotation.set((r() - 0.5) * 0.3, rot, (r() - 0.5) * 0.3);
+    g.add(pillar);
+  }
+  const arch = mesh(new THREE.TorusGeometry(0.12, 0.025, 4, 8, Math.PI), mat(C.stoneDark), 0, base + 0.3, -0.02);
+  arch.rotation.z = 0.15;
+  g.add(arch);
+  // La lueur qui signale qu'on peut fouiller.
+  g.add(Object.assign(mesh(new THREE.OctahedronGeometry(0.035, 0), glowMat('#cfe3dc', 3), 0, base + 0.2, 0.02), { userData: { anim: { kind: 'spin', speed: 1.2 } } }));
+  const l = new THREE.PointLight('#9fc3c9', 0.8, 1.4, 2);
+  l.position.set(0, base + 0.25, 0.05);
+  g.add(l);
+  return g;
+}
+
+// Pavés d'une route : une dalle au centre et un chemin vers chaque voisin
+// qui a lui aussi une route (ou un phare). `links` : directions [dx, dy].
+export function road(links, seed) {
+  const r = rng(seed);
+  const g = new THREE.Group();
+  const y = LAND_TOP + 0.012;
+  const paving = mat('#5a5a50');
+  g.add(mesh(jitter(new THREE.CylinderGeometry(0.15, 0.16, 0.02, 7), 0.01, seed), paving, 0, y, 0));
+  for (const [dx, dy] of links) {
+    const len = Math.hypot(dx, dy) * 0.5;
+    const seg = mesh(jitter(new THREE.BoxGeometry(0.18, 0.018, len, 1, 1, 3), 0.008, seed + dx * 3 + dy), paving, (dx * 0.5) / 2, y, (dy * 0.5) / 2);
+    seg.rotation.y = Math.atan2(dx, dy);
+    g.add(seg);
+    // Quelques pavés plus sombres.
+    for (let i = 0; i < 2; i++) {
+      const k = 0.2 + r() * 0.6;
+      g.add(mesh(new THREE.BoxGeometry(0.05, 0.022, 0.05), mat('#45463e'), dx * 0.5 * k + (r() - 0.5) * 0.06, y + 0.002, dy * 0.5 * k + (r() - 0.5) * 0.06));
+    }
+  }
+  return g;
+}
+
+// Fumoir : une cabane de bois noirci, des claies de poissons et de goémon.
+export function fumoirBuilding(light, seed) {
+  const g = new THREE.Group();
+  const shed = smokehouse(light, seed);
+  shed.scale.setScalar(1.5);
+  shed.position.set(-0.08, LAND_TOP, -0.05);
+  g.add(shed);
+  for (const x of [0.16, 0.3]) g.add(mesh(new THREE.CylinderGeometry(0.007, 0.007, 0.2, 4), mat(C.woodDark), x, LAND_TOP + 0.1, 0.2));
+  const bar = mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.16, 4), mat(C.woodDark), 0.23, LAND_TOP + 0.19, 0.2);
+  bar.rotation.z = Math.PI / 2;
+  g.add(bar);
+  for (const x of [0.18, 0.23, 0.28]) {
+    const kelp = new THREE.ConeGeometry(0.012, 0.09, 4);
+    kelp.rotateX(Math.PI);
+    g.add(mesh(kelp, mat(x === 0.23 ? '#4f6e45' : '#7c8478'), x, LAND_TOP + 0.14, 0.2));
+  }
+  // De la fumée qui monte (des boules qui respirent).
+  for (let i = 0; i < 3; i++) {
+    g.add(Object.assign(mesh(new THREE.SphereGeometry(0.04 + i * 0.015, 7, 5), mat('#5a5f5c', { transparent: true, opacity: 0.45 }), -0.02 + i * 0.03, LAND_TOP + 0.42 + i * 0.09, -0.05), { userData: { anim: { kind: 'breathe', speed: 0.8 + i * 0.3, amp: 0.25 } } }));
+  }
+  return g;
+}
+
+// Fonderie de jais : un four de pierre à la gueule rougeoyante et sa cheminée.
+export function fonderieBuilding(light, seed) {
+  const r = rng(seed);
+  const g = new THREE.Group();
+  g.add(mesh(jitter(new THREE.CylinderGeometry(0.16, 0.2, 0.24, 8, 2), 0.012, seed), mat(C.stone), 0, LAND_TOP + 0.12, 0));
+  g.add(mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.34, 6), mat(C.stoneDark), 0.08, LAND_TOP + 0.38, -0.06));
+  g.add(mesh(new THREE.BoxGeometry(0.09, 0.08, 0.02), glowMat('#ff7a3d', 3.5), 0, LAND_TOP + 0.08, 0.18));
+  g.add(Object.assign(mesh(new THREE.SphereGeometry(0.03, 6, 5), glowMat('#ff9a5d', 2), 0.08, LAND_TOP + 0.58, -0.06), { userData: { anim: { kind: 'breathe', speed: 2.4, amp: 0.3 } } }));
+  // Un tas de jais à côté.
+  for (let i = 0; i < 5; i++) {
+    g.add(mesh(new THREE.OctahedronGeometry(0.025 + r() * 0.015, 0), mat('#0a0a0d', { roughness: 0.25, metalness: 0.4 }), 0.22 + (r() - 0.5) * 0.1, LAND_TOP + 0.02, 0.15 + (r() - 0.5) * 0.1));
+  }
+  const l = new THREE.PointLight('#ff7a3d', 1.4, 1.6, 2);
+  l.position.set(0, LAND_TOP + 0.12, 0.28);
+  g.add(l);
+  return g;
+}
+
+// Ornements d'un phare : remparts, monuments et bannières d'ambassade.
+export function cityExtras({ wall = false, monuments = 0, embassies = [], seed = 1 } = {}) {
+  const g = new THREE.Group();
+  if (wall) {
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+      const seg = mesh(jitter(new THREE.BoxGeometry(0.3, 0.1, 0.05), 0.01, seed + i), mat(C.stoneDark), Math.cos(a) * 0.46, LAND_TOP + 0.05, Math.sin(a) * 0.46);
+      seg.rotation.y = -a + Math.PI / 2;
+      g.add(seg);
+    }
+  }
+  for (let i = 0; i < Math.min(monuments, 3); i++) {
+    const x = -0.38 + i * 0.1;
+    g.add(mesh(new THREE.ConeGeometry(0.04, 0.42, 4), mat(C.stone), x, LAND_TOP + 0.21, 0.36));
+    g.add(mesh(new THREE.SphereGeometry(0.018, 6, 5), glowMat('#e7e2d6', 2.5), x, LAND_TOP + 0.44, 0.36));
+  }
+  embassies.forEach((color, i) => {
+    const x = 0.36 - i * 0.08;
+    g.add(mesh(new THREE.CylinderGeometry(0.006, 0.008, 0.34, 4), mat(C.woodDark), x, LAND_TOP + 0.17, -0.36));
+    const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.08, 0.06), mat(color, { side: THREE.DoubleSide, emissive: color, emissiveIntensity: 0.4 }));
+    flag.position.set(x + 0.04, LAND_TOP + 0.3, -0.36);
+    flag.userData.anim = { kind: 'flutter', speed: 2, amp: 0.2 };
+    g.add(flag);
+  });
+  return g;
+}

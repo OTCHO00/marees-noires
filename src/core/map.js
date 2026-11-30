@@ -203,5 +203,13 @@ export function generateMap({ size = 16, factions = 2, seed = Date.now(), type =
     }
   }
 
+  // 7. Ruines englouties ou oubliées : loin des capitales, sur la terre nue
+  // ou en mer ; on les fouille pour une récompense au hasard.
+  for (const t of tiles) {
+    if (isCity(t) || t.blocked || t.resource || t.feature) continue;
+    if (capitals.some((cap) => chebyshev(cap, t) < 3)) continue;
+    if (rng.next() < (t.terrain === 'land' ? 0.035 : 0.012)) t.ruin = true;
+  }
+
   return { size, seed, type, tiles, capitals, villages, heart };
 }

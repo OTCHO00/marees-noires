@@ -420,7 +420,89 @@ function tentacule(seed) {
   return g;
 }
 
-const LAND = { acolyte, guetteur, harponneur, gardien, mortier };
+// ---------- Porte-Fanal (Ordre de la Lanterne) ----------
+
+function porteflamme(color, glow, seed) {
+  const g = new THREE.Group();
+  const body = hoodedFigure(color, { height: 0.36, width: 0.1 });
+  g.add(body);
+  // Une longue perche recourbée et sa grosse lanterne qui se balance.
+  g.add(tube([[0.09, 0.05, 0.02], [0.11, 0.4, 0.02], [0.1, 0.66, 0.04], [0.02, 0.74, 0.08]], 0.011, C.wood, 10));
+  const swing = anim(new THREE.Group(), { kind: 'sway', speed: 1.6, amp: 0.12 });
+  swing.position.set(0.02, 0.72, 0.08);
+  swing.add(tube([[0, 0, 0], [0, -0.06, 0]], 0.003, C.iron, 2));
+  const cage = lantern(glow, 2.4);
+  cage.scale.setScalar(1.6);
+  cage.position.y = -0.1;
+  swing.add(cage);
+  g.add(swing);
+  g.add(light(color, 2.2, 3, 0.02, 0.62, 0.08));
+  return g;
+}
+
+// ---------- Plongeur (Enfants du Récif) ----------
+
+function plongeur(color, glow) {
+  const g = new THREE.Group();
+  // Combinaison de toile cirée, lestée de plomb.
+  g.add(mesh(jitter(new THREE.CylinderGeometry(0.08, 0.1, 0.26, 8, 2), 0.006, 3), mat(K.coat), 0, 0.15, 0));
+  g.add(mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.03, 8), mat('#6b5a3a', { metalness: 0.5, roughness: 0.45 }), 0, 0.29, 0));
+  for (const sx of [-1, 1]) g.add(mesh(new THREE.BoxGeometry(0.05, 0.02, 0.09), mat('#3a3f42'), sx * 0.045, 0.01, 0.02));
+  // Casque de scaphandre : bulle de verre et lueur à l'intérieur.
+  g.add(mesh(new THREE.SphereGeometry(0.1, 14, 10), mat('#9fc3c9', { transparent: true, opacity: 0.35, roughness: 0.05, metalness: 0.2 }), 0, 0.39, 0));
+  g.add(anim(mesh(new THREE.SphereGeometry(0.035, 10, 8), glowMat(glow, 3), 0, 0.39, 0), { kind: 'breathe', speed: 2, amp: 0.2 }));
+  g.add(mesh(new THREE.TorusGeometry(0.1, 0.012, 5, 16), mat('#8f7a4a', { metalness: 0.6, roughness: 0.35 }), 0, 0.31, 0).rotateX(Math.PI / 2));
+  // Tuyau d'air dans le dos.
+  g.add(tube([[0, 0.42, -0.08], [0, 0.5, -0.16], [0.05, 0.3, -0.18], [0.04, 0.08, -0.14]], 0.012, '#2c3a2e', 10));
+  g.add(light(color, 1.6, 2.2, 0, 0.4, 0.05));
+  return g;
+}
+
+// ---------- Voilé (Veilleurs Pâles) ----------
+
+function voile(color, glow, seed) {
+  const r = rng(seed * 5 + 1);
+  const g = new THREE.Group();
+  // Une silhouette longue sous un voile pâle qui flotte, sans pieds visibles.
+  const drift = anim(new THREE.Group(), { kind: 'sway', speed: 0.8, amp: 0.05 });
+  drift.position.y = 0.04;
+  drift.add(mesh(jitter(new THREE.ConeGeometry(0.11, 0.5, 9, 4, true), 0.012, seed), mat('#d4ccbb', { side: THREE.DoubleSide, transparent: true, opacity: 0.85 }), 0, 0.27, 0));
+  drift.add(mesh(new THREE.SphereGeometry(0.06, 10, 8), mat('#d4ccbb', { transparent: true, opacity: 0.85 }), 0, 0.5, 0));
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2 + r();
+    drift.add(tube([[Math.cos(a) * 0.08, 0.2, Math.sin(a) * 0.08], [Math.cos(a) * 0.12, 0.08, Math.sin(a) * 0.12], [Math.cos(a) * 0.1, 0.0, Math.sin(a) * 0.1]], 0.008, '#c9c3b6', 6));
+  }
+  // Un seul œil, au travers du voile.
+  drift.add(mesh(new THREE.SphereGeometry(0.018, 8, 6), glowMat(glow, 4), 0, 0.5, 0.055));
+  g.add(drift);
+  g.add(light(color, 1.1, 1.8, 0, 0.5, 0.1));
+  return g;
+}
+
+// ---------- Avatar du culte ----------
+
+function avatar(color, glow, seed) {
+  const r = rng(seed * 11 + 7);
+  const g = new THREE.Group();
+  // Une masse colossale aux mille yeux, deux fois plus grande qu'un Gardien.
+  const mass = gardien(color, glow, seed);
+  mass.scale.setScalar(1.7);
+  g.add(mass);
+  // Une couronne de tentacules qui se dressent et ondulent.
+  for (let i = 0; i < 7; i++) {
+    const a = (i / 7) * Math.PI * 2 + r() * 0.3;
+    const t = anim(new THREE.Group(), { kind: 'sway', speed: 0.7 + r() * 0.5, amp: 0.15 });
+    t.position.set(Math.cos(a) * 0.28, 0.32, Math.sin(a) * 0.24);
+    const h = 0.3 + r() * 0.25;
+    t.add(tube([[0, 0, 0], [Math.cos(a) * 0.08, h * 0.5, Math.sin(a) * 0.08], [Math.cos(a) * 0.04, h, Math.sin(a) * 0.04], [Math.cos(a) * -0.04, h * 1.1, Math.sin(a) * -0.04]], 0.025, K.flesh, 12));
+    t.add(mesh(new THREE.SphereGeometry(0.02, 6, 4), glowMat(glow, 3), Math.cos(a) * -0.04, h * 1.1, Math.sin(a) * -0.04));
+    g.add(t);
+  }
+  g.add(light(color, 3, 3.5, 0, 0.6, 0.2));
+  return g;
+}
+
+const LAND = { acolyte, guetteur, harponneur, gardien, mortier, porteflamme, plongeur, voile, avatar };
 
 export function unit(type, color, seed = 1) {
   if (type === 'tentacule') return tentacule(seed);

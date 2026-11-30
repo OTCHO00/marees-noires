@@ -1,11 +1,25 @@
 // Données de jeu : cultes, unités, navires, ressources et savoirs.
 // Tout l'équilibrage se règle ici.
 
-// Chaque culte se reconnaît à la couleur de sa lumière.
+// Chaque culte se reconnaît à la couleur de sa lumière, démarre avec son
+// savoir (`start`), a un avantage permanent (`trait`) et une unité à lui
+// (`unique`, voir UNITS).
 export const FACTIONS = [
-  { id: 0, name: 'Ordre de la Lanterne', short: 'Lanterne', color: '#E8A33D', light: '#F5C26B', sigil: 'lantern' },
-  { id: 1, name: 'Enfants du Récif', short: 'Récif', color: '#7FD1B9', light: '#B8EADB', sigil: 'trident' },
-  { id: 2, name: 'Veilleurs Pâles', short: 'Veilleurs', color: '#A99BEF', light: '#CEC6F7', sigil: 'eye' },
+  {
+    id: 0, name: 'Ordre de la Lanterne', short: 'Lanterne', color: '#E8A33D', light: '#F5C26B', sigil: 'lantern',
+    start: 'guet', trait: 'vision', unique: 'porteflamme',
+    traitText: 'Ses fidèles voient une case plus loin dans la brume.',
+  },
+  {
+    id: 1, name: 'Enfants du Récif', short: 'Récif', color: '#7FD1B9', light: '#B8EADB', sigil: 'trident',
+    start: 'navigation', trait: 'maree', unique: 'plongeur',
+    traitText: 'Ses bateaux avancent d’une case de plus.',
+  },
+  {
+    id: 2, name: 'Veilleurs Pâles', short: 'Veilleurs', color: '#A99BEF', light: '#CEC6F7', sigil: 'eye',
+    start: 'liturgie', trait: 'veille', unique: 'voile',
+    traitText: 'Veiller soigne 2 PV de plus.',
+  },
 ];
 
 // Le Kraken n'est pas un culte : ses tentacules appartiennent à ce
@@ -14,26 +28,81 @@ export const KRAKEN = { id: -1, name: 'Le Kraken', short: 'Kraken', color: '#6f9
 
 export const UNITS = {
   acolyte: {
-    name: 'Acolyte', hp: 10, atk: 2, def: 2, move: 1, range: 1, cost: 2, tech: null,
+    name: 'Acolyte', hp: 10, atk: 2, def: 2, move: 1, range: 1, cost: 2, tech: null, skills: ['retranchement'],
     desc: "Il porte la flamme de son culte là où la brume a tout pris.",
   },
   guetteur: {
-    name: 'Guetteur', hp: 10, atk: 1, def: 1, move: 2, range: 1, cost: 3, tech: 'guet',
+    name: 'Guetteur', hp: 10, atk: 1, def: 1, move: 2, range: 1, cost: 3, tech: 'guet', skills: ['repli'],
     desc: 'Rapide, longue-vue et lanterne au bout d’une perche. Idéal pour percer la brume.',
   },
   harponneur: {
-    name: 'Harponneur', hp: 10, atk: 2, def: 1, move: 1, range: 2, cost: 3, tech: 'harpons',
+    name: 'Harponneur', hp: 10, atk: 2, def: 1, move: 1, range: 2, cost: 3, tech: 'harpons', skills: ['acharnement'],
     desc: 'Lance son harpon à deux cases.',
   },
   gardien: {
-    name: 'Gardien', hp: 15, atk: 3, def: 3, move: 1, range: 1, cost: 5, tech: 'rites',
+    name: 'Gardien', hp: 15, atk: 3, def: 3, move: 1, range: 1, cost: 5, tech: 'rites', skills: ['retranchement'],
     desc: 'Une chose venue des profondeurs, liée au culte par un pacte.',
   },
   mortier: {
-    name: 'Mortier rituel', hp: 10, atk: 4, def: 0, move: 1, range: 3, cost: 8, tech: 'mortiers',
+    name: 'Mortier rituel', hp: 10, atk: 4, def: 0, move: 1, range: 3, cost: 8, tech: 'mortiers', skills: ['eclaboussure'],
     desc: 'Un mortier de fer gravé de runes. Dévastateur mais fragile.',
   },
+  // Unités propres à un culte (`cult`).
+  porteflamme: {
+    name: 'Porte-Fanal', hp: 10, atk: 2, def: 2, move: 1, range: 2, cost: 4, tech: null, cult: 0, skills: ['clairvoyance'],
+    desc: 'Il porte au bout d’une perche une lanterne qui perce la brume à trois cases.',
+  },
+  plongeur: {
+    name: 'Plongeur', hp: 10, atk: 2, def: 2, move: 2, range: 1, cost: 4, tech: null, cult: 1, skills: ['amphibie'],
+    desc: 'Sous son casque de verre, il marche sur les hauts-fonds sans bateau.',
+  },
+  voile: {
+    name: 'Voilé', hp: 8, atk: 3, def: 1, move: 2, range: 1, cost: 4, tech: null, cult: 2, skills: ['invisible', 'repli'],
+    desc: 'Personne ne le voit venir : il n’apparaît qu’à ceux qu’il touche.',
+  },
+  // L'avatar : offert par un phare de niveau 5, jamais recruté.
+  avatar: {
+    name: 'Avatar du culte', hp: 40, atk: 5, def: 4, move: 1, range: 1, cost: null, tech: null, special: true, skills: ['retranchement', 'acharnement'],
+    desc: 'Ce que le culte a appelé des profondeurs pour le protéger. Il ne recule devant rien.',
+  },
 };
+
+// Compétences des unités : nom et effet, pour l'interface.
+export const SKILLS = {
+  retranchement: ['Retranchement', 'Profite des défenses du phare où il se tient (et de ses remparts).'],
+  repli: ['Repli', 'Peut encore se déplacer après avoir attaqué.'],
+  acharnement: ['Acharnement', 'Peut attaquer de nouveau après avoir tué.'],
+  eclaboussure: ['Éclaboussure', 'Blesse aussi les ennemis voisins de sa cible (moitié des dégâts).'],
+  clairvoyance: ['Clairvoyance', 'Voit à trois cases.'],
+  amphibie: ['Amphibie', 'Marche sur les hauts-fonds sans prendre de bateau.'],
+  invisible: ['Invisible', 'L’ennemi ne le voit qu’au contact.'],
+};
+
+// Récompenses offertes quand un phare monte de niveau : on en choisit une
+// des deux. Au-delà du niveau 5, on reprend celles du niveau 5.
+export const CITY_REWARDS = {
+  2: [
+    { id: 'atelier', name: 'Atelier', desc: '+1 huile par tour pour ce phare.' },
+    { id: 'eclaireur', name: 'Éclaireur des brumes', desc: 'Un éclaireur part au hasard et dévoile la carte sur son passage.' },
+  ],
+  3: [
+    { id: 'rempart', name: 'Remparts', desc: 'Les fidèles retranchés dans ce phare se défendent quatre fois mieux.' },
+    { id: 'tresor', name: 'Trésor', desc: '+5 huile tout de suite.' },
+  ],
+  4: [
+    { id: 'rayonnement', name: 'Rayonnement', desc: 'Le territoire du phare s’étend à deux cases.' },
+    { id: 'ferveur', name: 'Ferveur', desc: '+3 points de lumière pour ce phare.' },
+  ],
+  5: [
+    { id: 'monument', name: 'Monument', desc: '+100 points de score, pour toujours.' },
+    { id: 'avatar', name: 'Avatar du culte', desc: 'Une créature colossale (40 PV) sort du phare.' },
+  ],
+};
+
+// Récompenses possibles d'une ruine, tirées au hasard.
+export const RUIN_REWARDS = ['huile', 'savoir', 'fidele', 'carte', 'lumiere'];
+
+export const VETERAN_KILLS = 3; // victoires pour devenir vétéran (+5 PV max)
 
 // Les créatures du Kraken : elles ne se recrutent pas.
 export const MONSTERS = {
@@ -69,6 +138,18 @@ export const RESOURCES = {
 export const BUILDINGS = {
   port: { name: 'Port', cost: 4, tech: 'navigation' },
   fanal: { name: 'Fanal', cost: 5, tech: 'fanaux' },
+  // Bâtiments qui se combinent : ils rapportent des points de lumière selon
+  // les ressources voisines (`near`, `per` point chacune).
+  fumoir: {
+    name: 'Fumoir', cost: 5, tech: 'peche', near: ['banc', 'nacre', 'ferme'], per: 1,
+    desc: 'On y fume la pêche et le goémon : +1 point de lumière par banc, lit de nacre ou jardin voisin.',
+  },
+  fonderie: {
+    name: 'Fonderie de jais', cost: 6, tech: 'cordees', near: ['mine'], per: 2,
+    desc: 'On y fond le jais des mines : +2 points de lumière par mine voisine.',
+  },
+  route: { name: 'Route', cost: 2, tech: 'cultures', desc: 'Dans ton territoire, on y avance deux fois plus vite.' },
+  ambassade: { name: 'Ambassade', cost: 5, tech: 'diplomatie' },
 };
 
 // L'arbre compte 5 branches de 4 rangs ; chaque savoir exige le précédent
@@ -85,11 +166,11 @@ export const BRANCHES = [
 
 export const TECHS = {
   navigation: { name: 'Navigation', tier: 1, req: null, branch: 0, desc: 'Construire des ports et prendre la mer en barque depuis un port.' },
-  peche: { name: 'Pêche aveugle', tier: 2, req: 'navigation', branch: 0, desc: 'Pêcher les bancs aveugles et récolter la nacre, depuis un bateau.', lore: 'Ils n’ont pas d’yeux. Ils n’en ont jamais eu besoin.' },
+  peche: { name: 'Pêche aveugle', tier: 2, req: 'navigation', branch: 0, desc: 'Pêcher les bancs aveugles et la nacre depuis un bateau, et bâtir des fumoirs.', lore: 'Ils n’ont pas d’yeux. Ils n’en ont jamais eu besoin.' },
   navires: { name: 'Navires noirs', tier: 3, req: 'peche', branch: 0, desc: 'Au port, ta barque devient un navire noir, qui brave les abysses.' },
   nefs: { name: 'Nefs abyssales', tier: 4, req: 'navires', branch: 0, desc: 'Au port, ton navire noir devient une nef abyssale : portée 3.', lore: 'Là où la sonde ne touche plus le fond, quelque chose nous écoute.' },
-  cultures: { name: 'Cultures', tier: 1, req: null, branch: 1, desc: 'Récolter les jardins de goémon, qui repoussent.' },
-  cordees: { name: 'Cordées', tier: 2, req: 'cultures', branch: 1, desc: 'Escalader les falaises et y creuser des mines de jais.' },
+  cultures: { name: 'Cultures', tier: 1, req: null, branch: 1, desc: 'Récolter les jardins de goémon, qui repoussent, et tracer des routes.' },
+  cordees: { name: 'Cordées', tier: 2, req: 'cultures', branch: 1, desc: 'Escalader les falaises, y creuser des mines de jais et bâtir des fonderies.' },
   pillage: { name: 'Pillage', tier: 3, req: 'cordees', branch: 1, desc: 'Fouiller les épaves échouées.' },
   archeologie: { name: 'Archéologie interdite', tier: 4, req: 'pillage', branch: 1, desc: 'Exhumer les reliques des falaises.', lore: 'Certaines pierres n’ont pas été taillées par des mains humaines.' },
   harpons: { name: 'Harpons', tier: 1, req: null, branch: 2, desc: 'Débloque le Harponneur.' },
@@ -101,8 +182,8 @@ export const TECHS = {
   sourdes: { name: 'Lanternes sourdes', tier: 3, req: 'fanaux', branch: 3, desc: 'Tes unités sont invisibles à l’ennemi, sauf au contact.' },
   oeil: { name: 'Œil de la marée', tier: 4, req: 'sourdes', branch: 3, desc: 'Révèle toute la carte.' },
   liturgie: { name: 'Liturgie', tier: 1, req: null, branch: 4, desc: '+1 huile par tour pour chaque capitale.' },
-  processions: { name: 'Processions', tier: 2, req: 'liturgie', branch: 4, desc: 'Veiller soigne 2 PV de plus.', lore: 'Ils marchent en chantant vers la mer, et la mer les guérit.' },
-  sacrifice: { name: 'Sacrifice', tier: 3, req: 'processions', branch: 4, desc: 'Sacrifier un fidèle qui n’a pas agi rapporte 5 huile.' },
+  diplomatie: { name: 'Pactes', tier: 2, req: 'liturgie', branch: 4, desc: 'Bâtir des ambassades dans les capitales voisines (+2 huile par tour pour chacun, +4 en paix).', lore: 'Même les cultes rivaux craignent ce qui dort.' },
+  sacrifice: { name: 'Sacrifice', tier: 3, req: 'diplomatie', branch: 4, desc: 'Sacrifier un fidèle qui n’a pas agi rapporte 5 huile.' },
   eveil: { name: 'Éveil du Dormeur', tier: 4, req: 'sacrifice', branch: 4, cost: 20, desc: 'Victoire immédiate : réveiller ce qui dort sous l’archipel.' },
 };
 
@@ -122,7 +203,9 @@ export const RULES = {
   cityDefenseBonus: 1.5,
   healOwn: 4,
   healAway: 2,
-  levelTwoBonus: 4, // huile offerte quand une cité passe niveau 2
+  wallBonus: 4, // défense des fidèles retranchés derrière des remparts
+  embassyIncome: 2, // huile par tour et par ambassade (pour chacun), doublée en paix
+  monumentScore: 100,
   meetBonus: 1, // point offert à chacun de tes phares quand tu croises un autre culte
   fanalSpacing: 2, // distance minimale entre un fanal et une autre cité
   // Le Kraken : des remous annoncent où il surgira, un tour à l'avance.

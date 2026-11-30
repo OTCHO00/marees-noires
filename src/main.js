@@ -4,12 +4,12 @@ import './style.css';
 import './ui/menu.css';
 import { Game } from './core/game.js';
 import { MAP_TYPES } from './core/map.js';
-import { THEMES } from './three/themes.js';
 import { aiTurn } from './core/ai.js';
-import { FACTIONS } from './core/data.js';
-import { Renderer3D } from './three/renderer3d.js';
-import { Hud } from './ui/hud.js';
+import { applyAction } from './core/actions.js';
+import { FACTIONS, UNITS } from './core/data.js';
 import { sigil } from './ui/sigil.js';
+import { mountGame, mapTitle, showEnd } from './session.js';
+import { initOnline } from './net/online.js';
 import { createMenuScene } from './three/menuScene.js';
 import { buildArena, ARENA_HINT } from './arena.js';
 
@@ -54,7 +54,11 @@ function picker(el, items, isActive, onPick) {
 
 picker(
   $('#factionPicker'),
-  FACTIONS.map((f) => ({ id: f.id, color: f.color, html: `${sigil(f, 40, { line: true })}<span class="nm">${f.name}</span><span class="mt">${MOTTOS[f.id]}</span>` })),
+  FACTIONS.map((f) => ({
+    id: f.id, color: f.color,
+    html: `${sigil(f, 40, { line: true })}<span class="nm">${f.name}</span><span class="mt">${MOTTOS[f.id]}</span>`
+      + `<span class="tr">${f.traitText} Unité : ${UNITS[f.unique].name}.</span>`,
+  })),
   (i) => i.id === setup.faction,
   (i) => (setup.faction = i.id),
 );
@@ -89,8 +93,11 @@ const pickMap = () => {
 const menu = createMenuScene($('#menuScene'), { water: WATER ?? 'abysse' });
 // Trois vues dans la même colonne ; la navigation latérale suit la vue
 // active, et son point glisse vers l'entrée survolée.
-const VIEWS = { home: '#menuMain', setup: '#menuSetup', rules: '#menuRulesPanel' };
-const navFor = { home: 'home', setup: null, rules: 'rules' };
+const VIEWS = {
+  home: '#menuMain', setup: '#menuSetup', rules: '#menuRulesPanel',
+  online: '#menuOnline', ranking: '#menuRanking', replays: '#menuReplays',
+};
+const navFor = { home: 'home', setup: null, rules: 'rules', online: 'online', ranking: 'ranking', replays: 'replays' };
 const dot = $('.mn-dot');
 const moveDot = (btn) => {
   if (btn) dot.style.transform = `translateY(${btn.offsetTop + btn.offsetHeight / 2 - 3}px)`;
@@ -110,7 +117,10 @@ function openSetup(sandbox) {
 $('#menuNew').onclick = () => openSetup(false);
 $('#menuSandbox').onclick = () => openSetup(true);
 document.querySelectorAll('.mn-nav button').forEach((b) => {
-  b.onclick = () => ({ home: () => showMenu('home'), new: () => openSetup(false), sandbox: () => openSetup(true), rules: () => showMenu('rules') })[b.dataset.go]();
+  b.onclick = () => ({
+    home: () => showMenu('home'), new: () => openSetup(false), sandbox: () => openSetup(true), rules: () => showMenu('rules'),
+    online: () => online.open('online'), ranking: () => online.open('ranking'), replays: () => online.open('replays'),
+  })[b.dataset.go]();
   b.onmouseenter = () => moveDot(b);
   b.onfocus = () => moveDot(b);
 });
@@ -121,7 +131,8 @@ document.querySelectorAll('[data-back]').forEach((b) => {
 });
 document.fonts.ready.then(() => moveDot(navOn()));
 const menuKeys = (e) => {
-  if (e.target.closest?.('button') && e.key === 'Enter') return; // le bouton focalisé agit seul
+  if (e.target.closest?.('button, input, select') && e.key === 'Enter') return; // le contrôle focalisé agit seul
+  if (['online', 'ranking', 'replays'].includes($('#startScreen').dataset.view) && e.key === 'Enter') return;
   if (e.key === 'Enter') {
     if (!$('#menuSetup').classList.contains('hidden')) $('#startBtn').click();
     else openSetup(false);
@@ -131,13 +142,21 @@ const menuKeys = (e) => {
 };
 window.addEventListener('keydown', menuKeys);
 
-$('#startBtn').onclick = () => {
+// Quitte le menu pour une partie (solo, en ligne, spectateur ou rejeu).
+function leaveMenu() {
   window.removeEventListener('keydown', menuKeys);
   menu.dispose();
   $('#startScreen').classList.add('hidden');
+}
+$('#startBtn').onclick = () => {
+  leaveMenu();
   startGame();
 };
-$('#restartBtn').onclick = () => location.reload();
+const online = initOnline({ showMenu, leaveMenu, water: WATER });
+$('#menuOnlineBtn').onclick = () => online.open('online');
+$('#restartBtn').onclick = () => {
+  location.href = location.pathname;
+};
 if (ARENA) {
   setup.size = 24;
   $('#sandbox').checked = true;
@@ -152,15 +171,8 @@ function startGame() {
   const game = new Game({ size: setup.size, players, sandbox: $('#sandbox').checked, reveal: $('#reveal').checked, mapType: pickMap() });
   const me = setup.faction;
   const focus = ARENA ? buildArena(game, me) : null;
-  const renderer = new Renderer3D($('#board'), game, me, { water: WATER });
-  const hud = new Hud(game, renderer, me);
-  window.marees = { game, renderer, hud }; // pratique pour déboguer dans la console
-
-  const capital = game.citiesOf(me)[0];
-  renderer.centerOn(focus?.x ?? capital.x, focus?.y ?? capital.y, true);
-  renderer.setZoom(focus ? 6 : window.innerWidth < 720 ? 4.2 : 3.6);
-  const theme = THEMES[game.mapType];
-  hud.toast(focus ? ARENA_HINT : `${MAP_TYPES[game.mapType].name} — ${theme.name}. ${theme.sub}.`);
+  const { renderer, hud } = mountGame(game, { me, water: WATER, focus });
+  hud.toast(focus ? ARENA_HINT : mapTitle(game));
 
   game.on((e) => {
     if (e.type === 'gameover') setTimeout(() => showEnd(game, me), 900);
@@ -168,11 +180,9 @@ function startGame() {
 
   hud.onEndTurn = async () => {
     if (!hud.myTurn) return;
-    game.endTurn();
+    applyAction(game, { kind: 'end' });
     await runAI(game, renderer, hud);
   };
-
-  bindInput(renderer, hud);
 }
 
 async function runAI(game, renderer, hud) {
@@ -188,106 +198,10 @@ async function runAI(game, renderer, hud) {
       }
     }
     await sleep(150);
-    game.endTurn();
+    applyAction(game, { kind: 'end' });
   }
   hud.banner(null);
   hud.lock(false);
   if (!game.result) hud.toast(`Tour ${game.turn} : les feux se rallument.`);
 }
 
-function showEnd(game, me) {
-  const r = game.result;
-  const won = r.winner === me;
-  $('#endTitle').textContent = won ? 'Ta flamme demeure' : 'Ta flamme s’éteint';
-  const winner = r.winner != null ? game.faction(r.winner) : null;
-  $('#endReason').textContent = r.reason === 'conquest'
-    ? (won ? 'Tous les autres feux se sont éteints. L’archipel n’obéit plus qu’à toi.' : `${winner.name} règnent seuls sur l’archipel.`)
-    : r.reason === 'awakening'
-      ? (won ? 'Ce qui dormait sous l’archipel s’est éveillé à ton appel. Plus rien ne peut s’opposer à ton culte.' : `${winner.name} ont réveillé le Dormeur. L’archipel leur appartient.`)
-      : r.reason === 'score'
-      ? (won ? 'Après trente marées, ton culte brille plus fort que tous les autres.' : `Après trente marées, ${winner.name} l’emportent.`)
-      : 'Ta dernière cité est tombée. La brume a tout recouvert.';
-  $('#scoreTable').innerHTML = [...game.factions]
-    .sort((a, b) => game.score(b.id) - game.score(a.id))
-    .map((f) => `<tr><td>${sigil(f, 28, { line: true })}<span>${f.name}${f.alive ? '' : ' · éteint'}</span></td><td>${game.score(f.id)}</td></tr>`)
-    .join('');
-  $('#endScreen').classList.remove('hidden');
-}
-
-// ---------- Souris, tactile et clavier ----------
-
-function bindInput(renderer, hud) {
-  const canvas = $('#board');
-  const pointers = new Map();
-  let drag = null;
-  let pinch = null;
-
-  canvas.addEventListener('pointerdown', (e) => {
-    canvas.setPointerCapture(e.pointerId);
-    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (pointers.size === 1) {
-      drag = { x: e.clientX, y: e.clientY, lastX: e.clientX, lastY: e.clientY, moved: false };
-    } else if (pointers.size === 2) {
-      const [a, b] = [...pointers.values()];
-      pinch = Math.hypot(a.x - b.x, a.y - b.y);
-      drag = null;
-    }
-  });
-
-  canvas.addEventListener('pointermove', (e) => {
-    if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (pinch && pointers.size === 2) {
-      const [a, b] = [...pointers.values()];
-      const d = Math.hypot(a.x - b.x, a.y - b.y);
-      renderer.zoomAt(pinch / d, (a.x + b.x) / 2, (a.y + b.y) / 2);
-      pinch = d;
-      return;
-    }
-    if (drag) {
-      if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 6) {
-        drag.moved = true;
-        canvas.classList.add('dragging');
-      }
-      if (drag.moved) renderer.panBy(e.clientX - drag.lastX, e.clientY - drag.lastY);
-      drag.lastX = e.clientX;
-      drag.lastY = e.clientY;
-      return;
-    }
-    const t = renderer.pick(e.clientX, e.clientY);
-    hud.handleHover(t?.x, t?.y, e.clientX, e.clientY);
-  });
-
-  const release = (e) => {
-    pointers.delete(e.pointerId);
-    canvas.classList.remove('dragging');
-    if (pointers.size < 2) pinch = null;
-    if (drag && !drag.moved && e.type === 'pointerup') {
-      const t = renderer.pick(e.clientX, e.clientY);
-      if (t) hud.handleClick(t.x, t.y);
-    }
-    drag = null;
-  };
-  canvas.addEventListener('pointerup', release);
-  canvas.addEventListener('pointercancel', release);
-  canvas.addEventListener('pointerleave', () => hud.handleHover(null, null, 0, 0));
-
-  canvas.addEventListener('wheel', (e) => {
-    e.preventDefault();
-    renderer.zoomAt(Math.exp(e.deltaY * 0.0015), e.clientX, e.clientY);
-  }, { passive: false });
-
-  window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
-      hud.closeTech();
-      hud.select(null);
-    } else if (e.key === 'Enter') {
-      hud.onEndTurn?.();
-    } else if (e.key.toLowerCase() === 't') {
-      if ($('#techModal').classList.contains('hidden')) hud.openTech();
-      else hud.closeTech();
-    } else if (e.key === 'Tab') {
-      e.preventDefault();
-      hud.cycleUnits();
-    }
-  });
-}

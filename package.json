@@ -1,19 +1,21 @@
 {
   "name": "marees-noires",
   "version": "0.1.0",
-  "description": "Marées noires — un jeu de stratégie au tour par tour où des cultes rivaux se disputent un archipel qui sombre, inspiré de Polytopia.",
+  "description": "Marées noires — un jeu de stratégie multijoueur au tour par tour où trois cultes rivaux se disputent un archipel où dort le Kraken, inspiré de Polytopia.",
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "node --disable-warning=ExperimentalWarning server/index.js --dev",
+    "client": "vite",
     "build": "vite build",
-    "preview": "vite preview",
-    "test": "node --test tests/*.test.js"
+    "start": "vite build && node --disable-warning=ExperimentalWarning server/index.js",
+    "test": "node --disable-warning=ExperimentalWarning --test tests/*.test.js"
   },
   "devDependencies": {
     "vite": "^6.3.5"
   },
   "dependencies": {
-    "three": "^0.180.0"
+    "three": "^0.180.0",
+    "ws": "^8.23.1"
   }
 }

@@ -1,8 +1,9 @@
 // Interface : sélection, panneau contextuel, savoirs interdits, messages.
-import { UNITS, MONSTERS, TECHS, RESOURCES, VESSELS, BUILDINGS, BRANCHES, RULES } from '../core/data.js';
+import { UNITS, MONSTERS, TECHS, RESOURCES, VESSELS, BUILDINGS, BRANCHES, RULES, SKILLS, VETERAN_KILLS } from '../core/data.js';
 import { TECH_ICONS } from './techIcons.js';
 import { sigil, oil } from './sigil.js';
 import { portrait, warm, Vitrine } from '../three/portraits.js';
+import { applyAction } from '../core/actions.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -18,7 +19,9 @@ const TERRAIN_NAMES = {
 };
 
 export class Hud {
-  constructor(game, renderer, humanId) {
+  // `spectator` : on regarde sans jouer (spectateur, rejeu) ; on voit tout.
+  constructor(game, renderer, humanId, { spectator = false } = {}) {
+    this.spectator = spectator;
     this.game = game;
     this.renderer = renderer;
     this.me = humanId;
@@ -27,19 +30,29 @@ export class Hud {
     this.panel = $('#panel');
     this.tooltip = $('#tooltip');
     this.vitrine = new Vitrine();
+    // Toute action du joueur passe par `dispatch` : en solo elle s'applique
+    // tout de suite ; en ligne, le contrôleur la remplace pour l'envoyer au
+    // serveur, qui la renverra à tous les joueurs.
+    this.dispatch = (action) => applyAction(this.game, action);
 
     const f = game.faction(humanId);
     // Les vignettes de recrutement sont prêtes avant la première cité.
     warm(Object.keys(UNITS).map((type) => this.unitSubject(type)), THUMB);
-    document.documentElement.style.setProperty('--accent', f.color);
-    $('#factionSigil').innerHTML = sigil(f, 40, { line: true });
-    $('#factionName').textContent = f.name;
+    document.documentElement.style.setProperty('--accent', spectator ? '#e7e2d6' : f.color);
+    $('#factionSigil').innerHTML = spectator ? '' : sigil(f, 40, { line: true });
+    $('#factionName').textContent = spectator ? 'Spectateur' : f.name;
+    // Un spectateur ne finit pas de tour.
+    $('#endTurnBtn').classList.toggle('hidden', spectator);
     $('#hud').classList.remove('hidden');
     $('#registreTab').onclick = () => {
       const open = $('#registre').classList.toggle('closed');
       $('#registreTab').setAttribute('aria-expanded', String(!open));
     };
     $('#minimap').addEventListener('click', (e) => this.minimapClick(e));
+    $('#registreList').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-action]');
+      if (b && !b.disabled) this.act(b.dataset.action, b.dataset.arg);
+    });
     setInterval(() => this.drawMinimap(), 250);
     $('#techBtn').onclick = () => this.openTech();
     $('#endTurnBtn').onclick = () => this.onEndTurn?.();
@@ -52,7 +65,7 @@ export class Hud {
   }
 
   get myTurn() {
-    return !this.locked && this.game.current.id === this.me && !this.game.result;
+    return !this.spectator && !this.locked && this.game.current.id === this.me && !this.game.result;
   }
 
   lock(value) {
@@ -74,12 +87,12 @@ export class Hud {
     if (this.myTurn && sel?.kind === 'unit' && sel.unit.owner === this.me && g.units.includes(sel.unit)) {
       const target = g.attackTargets(sel.unit).find((o) => o.x === x && o.y === y);
       if (target) {
-        g.attack(sel.unit, target);
+        this.dispatch({ kind: 'attack', unit: sel.unit.id, target: target.id });
         this.select(g.units.includes(sel.unit) ? sel : null);
         return;
       }
       if (g.reachable(sel.unit).has(y * g.size + x)) {
-        g.moveUnit(sel.unit, x, y);
+        this.dispatch({ kind: 'move', unit: sel.unit.id, x, y });
         this.select(sel);
         return;
       }
@@ -149,8 +162,11 @@ export class Hud {
   refresh() {
     const g = this.game;
     const f = g.faction(this.me);
-    $('#stars').textContent = g.isFree(f) ? '∞' : f.stars;
-    $('#income').textContent = `+${g.income(this.me)} / tour`;
+    // Le spectateur suit les réserves du culte qui joue.
+    const shown = this.spectator ? g.current : f;
+    if (this.spectator) $('#factionName').textContent = `Spectateur · ${g.current.name}`;
+    $('#stars').textContent = g.isFree(shown) ? '∞' : shown.stars;
+    $('#income').textContent = `+${g.income(shown.id)} / tour`;
     $('#turn').textContent = g.turn;
     // Jauge du Kraken : elle se remplit à mesure que son réveil approche.
     const n = g.krakenIn();
@@ -239,6 +255,10 @@ export class Hud {
       if (v.tech === id) out.push({ name: v.name, subject: { kind: 'vessel', type, color, skin } });
     }
     if (id === 'fanaux') out.push({ name: 'Fanal', subject: { kind: 'fanal', color, light: this.game.faction(this.me).light, seed: 21, skin } });
+    const land = (o) => ({ kind: 'tile', tile: { terrain: 'land', feature: null, resource: null, sink: 0, city: null, ...o }, seed: 21 });
+    if (id === 'cultures') out.push({ name: 'Route', subject: land({ road: true }) });
+    if (id === 'peche') out.push({ name: 'Fumoir', subject: land({ building: 'fumoir' }) });
+    if (id === 'cordees') out.push({ name: 'Fonderie', subject: land({ building: 'fonderie' }) });
     for (const [res, r] of Object.entries(RESOURCES)) {
       if (r.tech !== id) continue;
       const feature = res === 'mine' || res === 'relique' ? 'falaise' : null;
@@ -276,6 +296,8 @@ export class Hud {
         const err = g.fanalError(u);
         actions += `<button class="btn" data-action="fanal" ${err ? `disabled title="${err}"` : ''}>Élever un fanal · ${BUILDINGS.fanal.cost} ${oil}</button>`;
       }
+      if (g.canExplore(u)) actions += '<button class="btn btn-accent" data-action="explore">Fouiller la ruine</button>';
+      if (g.canPromote(u)) actions += '<button class="btn btn-accent" data-action="promote">Promouvoir · vétéran</button>';
       if (g.canHeal(u)) actions += '<button class="btn" data-action="heal">Veiller</button>';
       if (g.canSacrifice(u)) actions += `<button class="btn" data-action="sacrifice">Sacrifier · +5 ${oil}</button>`;
       const next = u.vessel && VESSELS[u.vessel].next;
@@ -288,6 +310,7 @@ export class Hud {
     if (mine && this.myTurn) {
       if (u.moved && u.attacked) status = '<p class="note">Sa lanterne faiblit : il a agi ce tour.</p>';
       else if (u.moved) status = '<p class="note">Déplacé — peut encore attaquer.</p>';
+      else if (u.attacked) status = '<p class="note">A frappé — peut encore se replier.</p>';
     }
     const city = g.cityAt(u.x, u.y);
     const capHint = mine && city && city.owner !== this.me && u.moved && !u.vessel
@@ -309,8 +332,30 @@ export class Hud {
         <div><b>${s.move}·${s.range}</b>Mvt·Portée</div>
       </div>
       <p class="flavor">${u.vessel ? 'Une coque noire sur l’eau noire. Sa portée lui permet de frapper les côtes.' : base.desc}</p>
+      ${this.skillsHtml(u)}
       ${status}${capHint}${harvestNote}${sinking}
       <div class="actions">${actions}</div>`;
+  }
+
+  // Compétences et rang de vétéran d'une unité.
+  skillsHtml(u) {
+    const skills = u.vessel ? [] : (UNITS[u.type]?.skills ?? []);
+    const chips = skills.map((k) => `<span class="chip" title="${SKILLS[k][1]}">${SKILLS[k][0]}</span>`);
+    if (u.veteran) chips.unshift('<span class="chip vet">Vétéran</span>');
+    else if (UNITS[u.type]) chips.push(`<span class="chip faint" title="Trois victoires pour passer vétéran (+5 PV)">${Math.min(u.kills ?? 0, VETERAN_KILLS)} / ${VETERAN_KILLS} victoires</span>`);
+    return chips.length ? `<div class="chips">${chips.join('')}</div>` : '';
+  }
+
+  // Choix de récompense en attente pour un phare qui a grandi.
+  rewardHtml(city) {
+    const g = this.game;
+    const options = g.rewardOptions(city);
+    if (!options.length || city.owner !== this.me) return '';
+    const can = this.myTurn;
+    return `<h3>Le phare grandit : choisis</h3><div class="rewards">${options.map((o) => `
+      <button class="reward" data-action="reward" data-arg="${o.id}" ${can ? '' : 'disabled title="Attends ton tour."'}>
+        <span class="name">${o.name}</span><span class="mini">${o.desc}</span>
+      </button>`).join('')}</div>`;
   }
 
   cityHtml(city) {
@@ -324,6 +369,7 @@ export class Hud {
     if (mine) {
       recruits = '<h3>Appeler un fidèle</h3><div class="recruits">';
       for (const [type, def] of Object.entries(UNITS)) {
+        if (def.special || (def.cult != null && def.cult !== this.me)) continue;
         const err = this.myTurn ? g.trainError(city, type) : 'Attends ton tour.';
         const locked = def.tech && !g.hasTech(this.me, def.tech);
         recruits += `<button class="recruit${locked ? ' locked' : ''}" data-action="train" data-arg="${type}" ${err ? `disabled title="${err}"` : ''}>
@@ -337,6 +383,19 @@ export class Hud {
       }
       recruits += `</div><p class="note">Fidèles rattachés : ${g.unitCount(city)} / ${g.capacity(city)}</p>`;
     }
+    // Ambassade dans la capitale d'un autre culte.
+    let embassy = '';
+    if (!mine && city.capital && g.faction(this.me).met.has(city.owner)) {
+      const err = this.myTurn ? g.embassyError(city.id) : 'Attends ton tour.';
+      embassy = city.embassies.includes(this.me)
+        ? '<p class="note">Ton ambassade veille ici.</p>'
+        : `<div class="actions"><button class="btn" data-action="embassy" ${err ? `disabled title="${err}"` : ''}>Bâtir une ambassade · ${BUILDINGS.ambassade.cost} ${oil}</button></div>`;
+    }
+    const extras = [
+      city.workshop && 'Atelier', city.wall && 'Remparts',
+      city.monuments && `${city.monuments} monument${city.monuments > 1 ? 's' : ''}`,
+      city.embassies.length && `${city.embassies.length} ambassade${city.embassies.length > 1 ? 's' : ''}`,
+    ].filter(Boolean);
     // Un fanal ne grandit pas : ses récoltes nourrissent le phare le plus proche.
     if (city.fanal) {
       const home = g.phareOf(city);
@@ -356,6 +415,9 @@ export class Hud {
       <p>Niveau <b>${city.level}</b> · produit <b>${city.level + (city.capital ? 1 : 0)}</b> ${oil} par tour</p>
       <div class="pop">${pops}</div>
       <p class="note">Lumière : ${city.pop} / ${city.level + 1}. Chaque récolte du territoire et chaque culte croisé l’éclairent davantage.</p>
+      ${extras.length ? `<div class="chips">${extras.map((x) => `<span class="chip">${x}</span>`).join('')}</div>` : ''}
+      ${this.rewardHtml(city)}
+      ${embassy}
       ${recruits}`;
   }
 
@@ -375,6 +437,27 @@ export class Hud {
         <p>+${r.pop} point${r.pop > 1 ? 's' : ''} de lumière${r.regrow ? ` · repousse en ${r.regrow} tours` : ''}</p>
         <p class="note">${r.water ? 'Amène un bateau ici' : 'Amène une troupe ici'} : au tour suivant, elle pourra ${r.water ? 'pêcher' : 'récolter'}.${lacks}${regrow}</p>`;
     }
+    if (t.ruin) {
+      body += `<h3>Ruine</h3><p class="note">Amène une troupe ici et fouille : de l’huile, un savoir oublié, un fidèle, une carte ou de la lumière.</p>`;
+    }
+    if (t.building === 'fumoir' || t.building === 'fonderie') {
+      body += `<h3>${BUILDINGS[t.building].name}</h3><p class="note">${BUILDINGS[t.building].desc}</p>`;
+    }
+    if (t.road) body += '<p class="note">Une route : dans ton territoire, on y avance deux fois plus vite.</p>';
+    // Ce que l'on peut bâtir sur une terre nue de son territoire.
+    if (t.terrain === 'land' && t.owner === this.me && t.city == null && this.myTurn) {
+      const options = [];
+      if (!t.road && g.hasTech(this.me, BUILDINGS.route.tech)) options.push(['road', null, `Tracer une route · ${BUILDINGS.route.cost}`, g.roadError(x, y)]);
+      for (const type of ['fumoir', 'fonderie']) {
+        if (!g.hasTech(this.me, BUILDINGS[type].tech) || t.building) continue;
+        const n = g.comboCount(x, y, type) * BUILDINGS[type].per;
+        options.push(['build', type, `${BUILDINGS[type].name} (+${n}) · ${BUILDINGS[type].cost}`, g.buildError(x, y, type)]);
+      }
+      if (options.length) {
+        body += `<div class="actions">${options.map(([kind, type, label, err]) =>
+          `<button class="btn" data-action="${kind}" ${type ? `data-arg="${type}"` : ''} ${err ? `disabled title="${err}"` : ''}>${label} ${oil}</button>`).join('')}</div>`;
+      }
+    }
     if (t.building === 'port') {
       body += `<h3>Port</h3><p class="note">Tes fidèles embarquent ici, et leurs bateaux y montent en rang.</p>`;
     } else if (t.terrain === 'shallow' && t.owner === this.me) {
@@ -387,29 +470,21 @@ export class Hud {
     return `<div class="vitrine"></div><h2>${name}</h2>${t.owner != null ? this.ownerLine(t.owner) : ''}<p class="flavor">${desc}</p>${kraken}${body}`;
   }
 
+  // Boutons du panneau : chacun devient une action (voir core/actions.js).
   act(action, arg) {
-    const g = this.game;
     const sel = this.sel;
     if (!this.myTurn) return;
-    if (action === 'capture') g.capture(sel.unit);
-    else if (action === 'heal') g.heal(sel.unit);
-    else if (action === 'sacrifice') {
-      if (g.sacrifice(sel.unit)) this.toast('Le fidèle rejoint la mer. +5 huile.');
-      this.select(null);
-      return;
-    }
-    else if (action === 'upgrade') g.upgradeShip(sel.unit);
-    else if (action === 'harvest') g.harvest(sel.unit);
-    else if (action === 'fanal') {
-      if (g.buildFanal(sel.unit)) this.toast('Un fanal s’allume.');
-    } else if (action === 'port') {
-      if (g.buildPort(sel.x, sel.y)) this.toast('Un port est bâti.');
-    }
-    else if (action === 'train') {
-      const unit = g.train(sel.city, arg);
-      if (unit) this.toast(`${UNITS[arg].name} rejoint ${sel.city.name}.`);
-    }
-    this.select(this.sel);
+    const unit = sel?.unit?.id;
+    if (action === 'port' || action === 'road') this.dispatch({ kind: action, x: sel.x, y: sel.y });
+    else if (action === 'build') this.dispatch({ kind: 'build', x: sel.x, y: sel.y, type: arg });
+    else if (action === 'train') this.dispatch({ kind: 'train', city: sel.city.id, type: arg });
+    else if (action === 'reward') this.dispatch({ kind: 'reward', city: sel.city.id, choice: arg });
+    else if (action === 'embassy') this.dispatch({ kind: 'embassy', city: sel.city.id });
+    else if (['propose', 'war'].includes(action)) this.dispatch({ kind: action, to: Number(arg) });
+    else if (['accept', 'decline'].includes(action)) this.dispatch({ kind: action, from: Number(arg) });
+    else this.dispatch({ kind: action, unit });
+    if (action === 'sacrifice') this.select(null);
+    else this.select(this.sel);
   }
 
   // ---------- Registre et mini-carte ----------
@@ -418,17 +493,31 @@ export class Hud {
     const g = this.game;
     // On ne connaît que les cultes croisés en chemin.
     const met = g.faction(this.me).met;
-    const known = g.factions.filter((f) => met.has(f.id));
+    const known = g.factions.filter((f) => this.spectator || met.has(f.id));
+    const me = g.faction(this.me);
     const rows = known.sort((a, b) => g.score(b.id) - g.score(a.id)).map((f) => {
       const pips = `<i style="background:${f.color}"></i>`.repeat(g.phares(f.id).length);
       return `<div class="reg-row${f.alive ? '' : ' dead'}">
         <div class="reg-top"><span style="color:${f.color}">${f.name}</span><b>${g.score(f.id)}</b></div>
         <div class="reg-pips">${pips || '<em>éteint</em>'}</div>
+        ${f.id !== this.me && f.alive && !this.spectator ? this.diplomacyHtml(me, f) : ''}
       </div>`;
     });
     const unknown = g.factions.length - known.length;
     if (unknown) rows.push(`<p class="reg-unknown">${unknown === 1 ? 'Un culte rôde' : `${unknown} cultes rôdent`} encore dans la brume.</p>`);
     $('#registreList').innerHTML = rows.join('');
+  }
+
+  // État des relations avec un culte croisé, et ce que l'on peut lui proposer.
+  diplomacyHtml(me, f) {
+    const g = this.game;
+    const can = this.myTurn;
+    const btn = (action, label, accent = false) =>
+      `<button class="link-btn${accent ? ' accent' : ''}" data-action="${action}" data-arg="${f.id}" ${can ? '' : 'disabled'}>${label}</button>`;
+    if (g.atPeace(me.id, f.id)) return `<div class="reg-dip"><span class="peace">En paix</span>${btn('war', 'Rompre')}</div>`;
+    if (me.proposals.has(f.id)) return `<div class="reg-dip"><span>Propose la paix</span>${btn('accept', 'Accepter', true)}${btn('decline', 'Refuser')}</div>`;
+    if (f.proposals.has(me.id)) return '<div class="reg-dip"><span>Paix proposée…</span></div>';
+    return `<div class="reg-dip"><span class="war">Hostile</span>${btn('propose', 'Proposer la paix')}</div>`;
   }
 
   minimapLayout() {
@@ -598,10 +687,8 @@ export class Hud {
       ${unlocks ? `<div class="unlocks"><small>Débloque</small>${unlocks}</div>` : ''}
       <button class="btn ${can ? 'btn-accent' : ''}" id="techLearn" ${can ? '' : `disabled title="${err ?? 'Attends ton tour.'}"`}>${action}</button>`;
     $('#techLearn').onclick = () => {
-      if (g.research(id)) {
-        this.toast(`Savoir appris : ${t.name}`);
-        this.select(this.sel);
-      }
+      this.dispatch({ kind: 'research', tech: id });
+      this.select(this.sel);
     };
   }
 
@@ -619,13 +706,14 @@ export class Hud {
     setTimeout(() => el.remove(), 4100);
   }
 
-  banner(faction) {
+  // Bandeau du tour des autres ; `text` remplace la phrase par défaut.
+  banner(faction, text) {
     const b = $('#banner');
     if (!faction) {
       b.classList.add('hidden');
       return;
     }
-    b.innerHTML = `${sigil(faction, 26, { line: true })}<span>${faction.name} agissent dans la brume…</span>`;
+    b.innerHTML = `${sigil(faction, 26, { line: true })}<span>${text ?? `${faction.name} agissent dans la brume…`}</span>`;
     b.classList.remove('hidden');
   }
 
@@ -638,10 +726,33 @@ export class Hud {
       else if (e.previous === this.me) this.toast(`${who.name} ont pris ${e.city.name}.`, who.color);
       else if (seen(e.city.x, e.city.y)) this.toast(`${who.name} s’emparent de ${e.city.name}.`, who.color);
     } else if (e.type === 'levelup' && e.city.owner === this.me) {
-      const bonus = e.city.level === 2 ? ' (+4 huile)' : e.city.level === 3 ? ' — sa lumière porte plus loin' : '';
-      this.toast(`${e.city.name} atteint le niveau ${e.city.level}${bonus}.`);
+      this.toast(`${e.city.name} atteint le niveau ${e.city.level} : choisis sa récompense dans son panneau.`);
     } else if (e.type === 'eliminated') {
       this.toast(`${e.faction.name} ont disparu dans les flots.`, e.faction.color);
+    } else if (e.type === 'ruin' && e.unit.owner === this.me) {
+      const text = { huile: '+10 huile', savoir: `un savoir oublié : ${TECHS[e.tech]?.name}`, fidele: 'un fidèle égaré', carte: 'une vieille carte des environs', lumiere: '+3 points de lumière' }[e.reward];
+      this.toast(`Dans la ruine : ${text}.`);
+    } else if (e.type === 'promote' && e.unit.owner === this.me) {
+      this.toast(`${g.stats(e.unit).name} devient vétéran.`);
+    } else if (e.type === 'propose' && e.to.id === this.me) {
+      this.toast(`${e.from.name} te proposent la paix (voir le registre).`, e.from.color);
+    } else if (e.type === 'peace' && (e.a.id === this.me || e.b.id === this.me)) {
+      const other = e.a.id === this.me ? e.b : e.a;
+      this.toast(`Paix conclue avec ${other.name}.`, other.color);
+    } else if (e.type === 'decline' && e.from.id === this.me) {
+      this.toast(`${e.by.name} refusent la paix.`, e.by.color);
+    } else if (e.type === 'war' && (e.a.id === this.me || e.b.id === this.me)) {
+      const other = e.a.id === this.me ? e.b : e.a;
+      this.toast(`La paix avec ${other.name} est rompue.`, '#e58c7a');
+    } else if (e.type === 'embassy' && e.city.owner === this.me) {
+      this.toast(`${e.faction.name} ouvrent une ambassade à ${e.city.name}.`, e.faction.color);
+    } else if (e.type === 'research' && e.faction.id === this.me) {
+      this.toast(`Savoir appris : ${TECHS[e.tech].name}`);
+    } else if (e.type === 'train' && e.unit?.owner === this.me && e.city?.name) {
+      this.toast(`${UNITS[e.unit.type]?.name ?? 'Un fidèle'} rejoint ${e.city.name}.`);
+    } else if (e.type === 'build' && g.current.id === this.me) {
+      const text = { port: 'Un port est bâti.', fanal: 'Un fanal s’allume.', route: 'Une route est tracée.', fumoir: `Le fumoir fume : +${e.amount} lumière.`, fonderie: `La fonderie rougeoie : +${e.amount} lumière.` }[e.kind];
+      if (text) this.toast(text);
     } else if (e.type === 'meet' && e.faction.id === this.me) {
       this.toast(`Tu croises ${e.other.name}. Tes phares gagnent ${RULES.meetBonus} point de lumière.`, e.other.color);
     } else if (e.type === 'krakenWarn') {
@@ -656,6 +767,6 @@ export class Hud {
     } else if (e.type === 'death' && e.unit.owner === this.me) {
       if (this.sel?.unit === e.unit) this.select(null);
     }
-    if (e.type === 'krakenWarn' || e.type === 'krakenStrike') this.refresh();
+    if (['krakenWarn', 'krakenStrike', 'propose', 'peace', 'decline', 'war', 'levelup'].includes(e.type)) this.refresh();
   }
 }

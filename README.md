@@ -23,6 +23,16 @@ npm run dev      # http://localhost:5174 — jeu + serveur multijoueur
 Variables : `PORT` (5174 par défaut), `DB_FILE` (base SQLite, `server/data/marees.db` par défaut).
 Node 22.5 ou plus récent est nécessaire (SQLite intégré à Node).
 
+### Mettre le jeu en ligne (Render)
+
+Le fichier `render.yaml` décrit un service web Node gratuit sur [Render](https://render.com) :
+
+1. Sur Render, *New → Blueprint*, puis choisir le dépôt GitHub du jeu.
+2. Render lit `render.yaml`, construit le jeu (`npm run build`) et lance le serveur (`npm run serve`).
+3. Le jeu est servi sur l'adresse donnée par Render ; le lobby est à `/?en-ligne`.
+
+En offre gratuite, le serveur s'endort après 15 minutes sans visite (une trentaine de secondes pour se réveiller) et son disque n'est pas conservé : le classement et les rejeux repartent de zéro à chaque redéploiement.
+
 ### Tester le multijoueur sur une seule machine
 
 Chaque navigateur garde son identité (jeton dans `localStorage`). Pour être deux joueurs dans le même navigateur, ouvre deux onglets avec un profil différent :

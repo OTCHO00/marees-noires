@@ -8,8 +8,9 @@
     "dev": "node --disable-warning=ExperimentalWarning server/index.js --dev",
     "client": "vite",
     "build": "vite build",
-    "start": "vite build && node --disable-warning=ExperimentalWarning server/index.js",
-    "test": "node --disable-warning=ExperimentalWarning --test tests/*.test.js"
+    "start": "vite build && npm run serve",
+    "test": "node --disable-warning=ExperimentalWarning --test tests/*.test.js",
+    "serve": "node --disable-warning=ExperimentalWarning server/index.js"
   },
   "devDependencies": {
     "vite": "^6.3.5"
@@ -17,5 +18,8 @@
   "dependencies": {
     "three": "^0.180.0",
     "ws": "^8.23.1"
+  },
+  "engines": {
+    "node": ">=22.13"
   }
 }

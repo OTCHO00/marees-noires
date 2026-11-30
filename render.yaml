@@ -1,0 +1,16 @@
+# Déploiement sur Render (https://render.com) : un service web Node gratuit.
+# Render construit le jeu (dist/), puis lance le serveur multijoueur, qui sert
+# les pages et les parties en ligne (WebSocket /ws) sur le même port.
+# En offre gratuite, le disque n'est pas conservé : le classement et les
+# rejeux repartent de zéro à chaque redéploiement ou redémarrage.
+services:
+  - type: web
+    name: marees-noires
+    runtime: node
+    plan: free
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm run serve
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "24"

@@ -2,6 +2,7 @@
 // dossier dist/ en production) et les parties en ligne par WebSocket sur /ws.
 //   npm run dev    → développement, avec rechargement à chaud
 //   npm start      → construit le jeu puis le sert
+//   npm run serve  → sert le jeu déjà construit (hébergement, voir render.yaml)
 import http from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
@@ -46,14 +47,40 @@ if (dev) {
   const vite = await createServer({ root, appType: 'mpa', server: { middlewareMode: true, hmr: { server } } });
   handler = (req, res) => vite.middlewares(req, res);
 }
-server.on('request', (req, res) => handler(req, res));
+server.on('request', (req, res) => {
+  // Vérification de santé pour l'hébergeur (Render) : le serveur répond.
+  if (req.url === '/health') {
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true, rooms: lobby.rooms.size }));
+    return;
+  }
+  handler(req, res);
+});
 
 // Les parties en ligne passent par /ws ; Vite garde ses propres connexions.
 const wss = new WebSocketServer({ noServer: true });
 server.on('upgrade', (req, socket, head) => {
   if (!req.url.startsWith('/ws')) return;
-  wss.handleUpgrade(req, socket, head, (ws) => lobby.connect(ws));
+  wss.handleUpgrade(req, socket, head, (ws) => {
+    ws.alive = true;
+    ws.on('pong', () => {
+      ws.alive = true;
+    });
+    lobby.connect(ws);
+  });
 });
+
+// Toutes les 25 s, un ping garde les connexions ouvertes derrière le proxy de
+// l'hébergeur ; une connexion qui ne répond plus est fermée.
+setInterval(() => {
+  for (const ws of wss.clients) {
+    if (!ws.alive) {
+      ws.terminate();
+      continue;
+    }
+    ws.alive = false;
+    ws.ping();
+  }
+}, 25000).unref();
 
 server.listen(port, () => {
   console.log(`Marées noires : http://localhost:${port}${dev ? ' (développement)' : ''}`);

@@ -511,3 +511,26 @@ test('en ligne, la partie continue quand un joueur humain est éliminé', () => 
   solo.checkElimination(0);
   assert.deepEqual(solo.result, { winner: null, reason: 'defeat' });
 });
+
+test('un tentacule regarde la côte et ne frappe que les 3 cases devant lui', () => {
+  const g = new Game({ size: 16, players, seed: 9 });
+  g.krakenWarn();
+  g.krakenStrike();
+  const t = g.unitsOf(-1)[0];
+  assert.ok(t?.dir, 'le tentacule a une direction');
+  const front = g.tentacleFront(t);
+  assert.equal(front.length, 3);
+  // Une troupe devant lui est fouettée au début du tour de son culte…
+  const spot = front.find((n) => !g.unitAt(n.x, n.y) && !n.blocked);
+  const u = { id: 5000, type: 'acolyte', owner: 0, x: spot.x, y: spot.y, hp: 10, vessel: null, home: null };
+  g.units.push(u);
+  g.beginTurn(g.faction(0), { income: false });
+  assert.ok(u.hp < 10 || !g.units.includes(u), 'la troupe devant lui a été touchée');
+  // … mais pas une troupe derrière lui.
+  const back = g.around(t.x, t.y).find((n) => !front.includes(n) && !g.unitAt(n.x, n.y) && !n.blocked
+    && (n.x - t.x) * t.dir.x + (n.y - t.y) * t.dir.y < 0);
+  const v = { id: 5001, type: 'acolyte', owner: 1, x: back.x, y: back.y, hp: 10, vessel: null, home: null };
+  g.units.push(v);
+  g.beginTurn(g.faction(1), { income: false });
+  assert.equal(v.hp, 10, 'derrière lui, on ne risque rien');
+});

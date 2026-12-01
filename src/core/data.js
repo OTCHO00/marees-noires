@@ -106,7 +106,10 @@ export const VETERAN_KILLS = 3; // victoires pour devenir vétéran (+5 PV max)
 
 // Les créatures du Kraken : elles ne se recrutent pas.
 export const MONSTERS = {
-  tentacule: { name: 'Tentacule', hp: 12, atk: 3, def: 2, move: 0, range: 1, desc: 'Un bras du Kraken, resté à la surface. Il frappe tout ce qui passe à sa portée, puis replonge.' },
+  tentacule: {
+    name: 'Tentacule', hp: 12, atk: 3, def: 2, move: 1, range: 1,
+    desc: 'Un bras du Kraken, resté à la surface et tourné vers la côte. Il fouette les trois cases devant lui, glisse vers la proie la plus proche, puis replonge au bout de trois tours.',
+  },
 };
 
 // Une unité terrestre qui embarque au port devient une barque : elle garde ses
@@ -217,9 +220,8 @@ export const RULES = {
     first: 5, // tour de la première attaque
     every: 4, // tours entre deux attaques
     damage: 5, // dégâts à tout ce qui se trouve dans la zone
-    cityLoss: 2, // points de lumière arrachés aux phares de la zone
     tentacles: 2, // tentacules qui restent à la surface
-    life: 2, // tours avant qu'ils ne replongent
+    life: 3, // tours avant qu'ils ne replongent
     reward: 3, // huile et points pour qui abat un tentacule
   },
 };

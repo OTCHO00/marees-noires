@@ -466,6 +466,8 @@ export class Renderer3D {
         else if (k >= 0) pose = attack.fn(k);
       }
       const fwd = pose.fwd ?? 0;
+      // Un tentacule regarde toujours dans sa direction (vers les 3 cases qu'il frappe).
+      if (u.dir && !attack) rec.facing = Math.atan2(u.dir.x, u.dir.y);
       g.position.set(gx + sx + (attack ? attack.dir.x * fwd : 0), y + (pose.up ?? 0), gy - sx + (attack ? attack.dir.z * fwd : 0));
       g.rotation.y = rec.facing;
       g.rotation.x = (pose.tilt ?? 0) + (pose.roll ?? 0);
@@ -670,6 +672,35 @@ export class Renderer3D {
     return atk.impact;
   }
 
+  // Les 3 cases que fouette chaque tentacule, teintées de rouge : on sait où
+  // ne pas s'arrêter.
+  syncKrakenFront() {
+    const tentacles = this.game.unitsOf(-1).filter((t) => this.visible(t.x, t.y));
+    const key = tentacles.map((t) => `${t.id}:${t.x},${t.y},${t.dir?.x},${t.dir?.y}`).join('|');
+    if (key === this.krakenFrontKey) return;
+    this.krakenFrontKey = key;
+    if (!this.krakenFront) {
+      this.krakenFront = new THREE.Group();
+      this.scene.add(this.krakenFront);
+    }
+    this.clear(this.krakenFront);
+    for (const t of tentacles) {
+      for (const n of this.game.tentacleFront(t)) {
+        if (!this.visible(n.x, n.y)) continue;
+        const geo = new THREE.CircleGeometry(0.46, 4, Math.PI / 4);
+        geo.rotateX(-Math.PI / 2);
+        const tile = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: '#e58c7a', transparent: true, opacity: 0.22, depthWrite: false, depthTest: false, fog: false }));
+        tile.position.set(n.x, this.groundTop(n) + 0.025, n.y);
+        tile.renderOrder = 19;
+        this.krakenFront.add(tile);
+        const edge = new THREE.Mesh(new THREE.RingGeometry(0.43, 0.46, 4, 1, Math.PI / 4).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#e58c7a', transparent: true, opacity: 0.6, depthWrite: false, depthTest: false, fog: false }));
+        edge.position.copy(tile.position);
+        edge.renderOrder = 19;
+        this.krakenFront.add(edge);
+      }
+    }
+  }
+
   // Remous annonciateurs : des cercles d'écume qui palpitent sur la zone,
   // jusqu'à la frappe (`zone` nul pour les effacer).
   showKrakenWarning(zone) {
@@ -791,6 +822,7 @@ export class Renderer3D {
       g.group.scale.setScalar(1 - k * 0.6);
       return true;
     });
+    this.syncKrakenFront();
     // Décors animés (spores, voiles, bancs, le Dormeur).
     for (const g of this.animated) U.animateParts(g, t);
     if (this.centerpiece && !this.centerpiece.visible) {

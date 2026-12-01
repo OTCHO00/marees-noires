@@ -1001,6 +1001,7 @@ export class Game {
     }
     this.checkContacts(f.id);
     this.emit({ type: 'turnStart', faction: f, turn: this.turn });
+    this.tentaclesLash(f.id);
   }
 
   endTurn() {
@@ -1057,8 +1058,8 @@ export class Game {
         this.emit({ type: 'krakenDive', unit: t });
         continue;
       }
-      const prey = this.around(t.x, t.y).map((n) => this.unitAt(n.x, n.y)).find((o) => o && o.owner !== KRAKEN.id);
-      if (prey) this.monsterAttack(t, prey);
+      // Sans proie à portée, il glisse d'une case d'eau vers la plus proche.
+      if (!this.tentacleTarget(t)) this.tentacleCrawl(t);
     }
     if (this.turn === this.nextKraken - 1) this.krakenWarn();
     if (this.turn === this.nextKraken) {
@@ -1091,7 +1092,7 @@ export class Game {
     const zone = this.krakenZone;
     if (!zone) return;
     this.krakenZone = null;
-    const { damage, cityLoss, tentacles, life } = RULES.kraken;
+    const { damage, tentacles, life } = RULES.kraken;
     const hit = [];
     for (const t of zone.tiles) {
       const u = this.unitAt(t.x, t.y);
@@ -1099,8 +1100,6 @@ export class Game {
         u.hp -= damage;
         hit.push(u);
       }
-      const city = t.city != null ? this.city(t.city) : null;
-      if (city && city.owner != null && !city.fanal) city.pop = Math.max(0, city.pop - cityLoss);
     }
     this.emit({ type: 'krakenStrike', zone, hit, damage });
     for (const u of hit) if (u.hp <= 0) this.kill(u, null);
@@ -1111,17 +1110,90 @@ export class Game {
         id: this.nextId++, type: 'tentacule', owner: KRAKEN.id, x: t.x, y: t.y, hp: MONSTERS.tentacule.hp,
         vessel: null, home: null, moved: true, attacked: true, expires: this.turn + life,
       };
+      this.tentacleFaceShore(u);
       this.units.push(u);
       this.emit({ type: 'krakenRise', unit: u });
+    }
+    // À peine sortis, les tentacules fouettent ce qui est à leur portée.
+    for (const t of this.unitsOf(KRAKEN.id)) {
+      const prey = this.tentacleTarget(t);
+      if (prey) this.monsterAttack(t, prey);
     }
     for (const f of this.factions) this.checkContacts(f.id);
   }
 
-  // Coup d'un tentacule, hors des tours des cultes.
+  // Un tentacule regarde dans une direction (`dir`, l'une des 8) et ne
+  // frappe que les 3 cases devant lui, sur une case de profondeur.
+  tentacleFront(t) {
+    const d = t.dir ?? { x: 0, y: 1 };
+    return this.around(t.x, t.y).filter((n) => (n.x - t.x) * d.x + (n.y - t.y) * d.y > 0);
+  }
+
+  // Direction vers un point, ramenée à l'une des 8 directions.
+  static facing(from, to) {
+    const x = Math.sign(to.x - from.x);
+    const y = Math.sign(to.y - from.y);
+    return x || y ? { x, y } : { x: 0, y: 1 };
+  }
+
+  // À sa sortie, le tentacule se tourne vers la côte (là où il y a le plus de terre).
+  tentacleFaceShore(t) {
+    let x = 0;
+    let y = 0;
+    for (const n of this.around(t.x, t.y)) {
+      if (n.terrain !== 'land') continue;
+      x += n.x - t.x;
+      y += n.y - t.y;
+    }
+    t.dir = x || y ? Game.facing({ x: 0, y: 0 }, { x, y }) : { x: 0, y: 1 };
+  }
+
+  // La proie d'un tentacule : la troupe la plus faible devant lui (d'un
+  // culte donné si `fid` est précisé).
+  tentacleTarget(t, fid = null) {
+    const front = new Set(this.tentacleFront(t));
+    return this.units
+      .filter((o) => o.owner !== KRAKEN.id && (fid == null || o.owner === fid) && front.has(this.tile(o.x, o.y)))
+      .sort((a, b) => a.hp - b.hp || a.id - b.id)[0] ?? null;
+  }
+
+  // Le tentacule glisse d'une case d'eau vers la troupe la plus proche ; si
+  // elle est déjà à côté de lui, il se tourne simplement vers elle.
+  tentacleCrawl(t) {
+    const prey = this.units.filter((o) => o.owner !== KRAKEN.id)
+      .sort((a, b) => chebyshev(a, t) - chebyshev(b, t) || a.id - b.id)[0];
+    if (!prey || chebyshev(prey, t) > 8) return;
+    if (chebyshev(prey, t) === 1) {
+      t.dir = Game.facing(t, prey);
+      this.emit({ type: 'turnUnit', unit: t });
+      return;
+    }
+    const steps = this.around(t.x, t.y)
+      .filter((n) => n.terrain !== 'land' && !n.blocked && !this.unitAt(n.x, n.y) && chebyshev(n, prey) < chebyshev(t, prey))
+      .sort((a, b) => chebyshev(a, prey) - chebyshev(b, prey) || a.y - b.y || a.x - b.x);
+    const to = steps[0];
+    if (!to) return;
+    const from = { x: t.x, y: t.y };
+    t.x = to.x;
+    t.y = to.y;
+    t.dir = Game.facing(t, prey);
+    this.emit({ type: 'move', unit: t, path: [from, { x: to.x, y: to.y }] });
+  }
+
+  // Au début du tour d'un culte, chaque tentacule fouette une de ses troupes à portée.
+  tentaclesLash(fid) {
+    for (const t of this.unitsOf(KRAKEN.id)) {
+      const prey = this.tentacleTarget(t, fid);
+      if (prey) this.monsterAttack(t, prey);
+    }
+  }
+
+  // Coup d'un tentacule, hors des tours des cultes (sans riposte).
   monsterAttack(att, def) {
+    if (!this.units.includes(att) || !this.units.includes(def)) return;
     const { damage } = this.previewCombat(att, def);
     def.hp -= damage;
-    this.emit({ type: 'attack', attacker: att, defender: def, damage, ranged: false });
+    this.emit({ type: 'attack', attacker: att, defender: def, damage, ranged: chebyshev(att, def) > 1 });
     if (def.hp <= 0) this.kill(def, att);
   }
 

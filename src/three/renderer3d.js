@@ -165,6 +165,15 @@ export class Renderer3D {
     }
   }
 
+  // Glisse la caméra pour que la case (x, y) arrive à la hauteur sy de l'écran.
+  revealAt(x, y, sy) {
+    const p = this.project(x, 0, y);
+    const k = (2 * this.stage.view.zoom) / this.h;
+    const dy = ((sy - p.y) * k) / Math.sin(ELEV);
+    const t = this.stage.view.target;
+    this.glide = new THREE.Vector3(t.x - dy / Math.SQRT2, 0, t.z - dy / Math.SQRT2);
+  }
+
   setZoom(z) {
     this.stage.view.zoom = z;
     this.stage.zoomBy(1);

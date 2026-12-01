@@ -1,6 +1,5 @@
 // Interface : sélection, panneau contextuel, savoirs interdits, messages.
 import { UNITS, MONSTERS, TECHS, RESOURCES, VESSELS, BUILDINGS, BRANCHES, RULES, SKILLS, VETERAN_KILLS } from '../core/data.js';
-import { TECH_ICONS } from './techIcons.js';
 import { sigil, oil } from './sigil.js';
 import { portrait, warm, Vitrine } from '../three/portraits.js';
 import { applyAction } from '../core/actions.js';
@@ -9,6 +8,12 @@ const $ = (sel) => document.querySelector(sel);
 
 // Côté des vignettes de recrutement et de la fiche des savoirs (px CSS).
 const THUMB = 56;
+// Arbre des savoirs : colonnes, rangs, diamètre des cercles, taille du monde.
+const TREE = { COL: 172, ROW: 178, TOP: 64, D: 112 };
+TREE.W = TREE.COL * 5;
+TREE.H = TREE.TOP + 3 * TREE.ROW + TREE.D + 56;
+const NODE_PX = 160;
+let techResize = null;
 
 const TERRAIN_NAMES = {
   deep: ['Abysses', 'Des eaux noires et sans fond.'],
@@ -62,6 +67,7 @@ export class Hud {
     });
     setInterval(() => this.drawMinimap(), 250);
     $('#techBtn').onclick = () => this.openTech();
+    this.bindTechView();
     $('#endTurnBtn').onclick = () => this.onEndTurn?.();
     $('#techModal').addEventListener('click', (e) => {
       if (e.target.id === 'techModal' || e.target.closest('[data-close]')) this.closeTech();
@@ -121,6 +127,21 @@ export class Hud {
     else if (city && !(sel?.kind === 'city' && sel.city === city)) this.select({ kind: 'city', city });
     else if (sel?.kind === 'tile' && sel.x === x && sel.y === y) this.select(null);
     else this.select({ kind: 'tile', x, y });
+    this.revealSelection();
+  }
+
+  // Sur téléphone, le panneau couvre le bas de l'écran : si la sélection se
+  // retrouve dessous, la caméra glisse pour la remonter dans la partie libre.
+  revealSelection() {
+    const s = this.sel;
+    if (!s || this.panel.classList.contains('hidden') || window.innerWidth > 860) return;
+    const top = this.panel.getBoundingClientRect().top;
+    const x = s.unit?.x ?? s.city?.x ?? s.x;
+    const y = s.unit?.y ?? s.city?.y ?? s.y;
+    const p = this.renderer.project(x, 0.4, y);
+    const free = Math.max(80, top);
+    if (p.y > 140 && p.y < free - 100) return;
+    this.renderer.revealAt(x, y, Math.round((84 + free) / 2));
   }
 
   handleHover(x, y, sx, sy) {
@@ -606,7 +627,113 @@ export class Hud {
 
   openTech() {
     $('#techModal').classList.remove('hidden');
+    this.techZoom = null;
     this.renderTech();
+  }
+
+  // Le modèle 3D qui représente un savoir : ce qu'il débloque (une unité, un
+  // bateau, une ressource…), ou, à défaut, ce qu'il évoque.
+  techHero(id) {
+    const list = this.unlocksOf(id);
+    const pick = list.find((u) => u.subject.kind === 'unit')
+      ?? list.find((u) => u.subject.kind === 'vessel')
+      ?? list.findLast((u) => u.subject.tile?.resource)
+      ?? list[0];
+    if (pick) return pick.subject;
+    const f = this.game.faction(this.me);
+    const city = (level, o = {}) => ({ kind: 'city', level, capital: true, color: f.color, light: f.light, seed: 5, skin: this.me, ...o });
+    return {
+      chant: this.unitSubject('gardien'),
+      sourdes: { kind: 'fanal', color: f.color, light: '#1a2321', seed: 21, skin: this.me },
+      oeil: city(4),
+      liturgie: city(1),
+      diplomatie: city(2, { capital: false, seed: 9 }),
+      sacrifice: this.unitSubject('acolyte'),
+      eveil: { kind: 'unit', type: 'tentacule', color: '#3d5a55', seed: 4 },
+    }[id];
+  }
+
+  // Le médaillon : le modèle cadré de près, le cercle rogne les coins.
+  techImage(id) {
+    return portrait({ ...this.techHero(id), zoom: 1.3 }, NODE_PX);
+  }
+
+  // Zone libre pour l'arbre : tout l'écran sauf l'en-tête et la fiche.
+  techRegion() {
+    const W = window.innerWidth;
+    const H = window.innerHeight;
+    if (W <= 860) return { x: 8, y: 96, w: W - 16, h: H * 0.5 - 104 };
+    const right = $('#techCard').getBoundingClientRect().left || W - 400;
+    return { x: 32, y: 132, w: right - 64, h: H - 160 };
+  }
+
+  fitTech() {
+    const r = this.techRegion();
+    const s = Math.min(1.4, Math.max(0.3, Math.min(r.w / TREE.W, r.h / TREE.H)));
+    this.techZoom = { s, x: r.x + (r.w - TREE.W * s) / 2, y: r.y + (r.h - TREE.H * s) / 2 };
+    this.applyTechZoom();
+  }
+
+  zoomTech(f, cx, cy) {
+    const z = this.techZoom;
+    const s = Math.min(2.4, Math.max(0.3, z.s * f));
+    z.x = cx - ((cx - z.x) * s) / z.s;
+    z.y = cy - ((cy - z.y) * s) / z.s;
+    z.s = s;
+    this.applyTechZoom();
+  }
+
+  applyTechZoom() {
+    const z = this.techZoom;
+    $('#techWorld').style.transform = `translate(${z.x}px, ${z.y}px) scale(${z.s})`;
+  }
+
+  bindTechView() {
+    const view = $('#techView');
+    // Affectations directes (et non addEventListener) : une nouvelle partie
+    // remplace les gestionnaires de la précédente au lieu de s'y ajouter.
+    view.onwheel = (e) => {
+      e.preventDefault();
+      this.zoomTech(Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY);
+    };
+    view.onpointerdown = (e) => {
+      if (e.button !== 0) return;
+      this.techDrag = { x: e.clientX, y: e.clientY, moved: false, id: e.pointerId };
+    };
+    view.onpointermove = (e) => {
+      const d = this.techDrag;
+      if (!d || d.id !== e.pointerId) return;
+      const dx = e.clientX - d.x;
+      const dy = e.clientY - d.y;
+      if (!d.moved && Math.hypot(dx, dy) < 5) return;
+      if (!d.moved) view.setPointerCapture(e.pointerId);
+      d.moved = true;
+      view.classList.add('dragging');
+      this.techZoom.x += dx;
+      this.techZoom.y += dy;
+      d.x = e.clientX;
+      d.y = e.clientY;
+      this.applyTechZoom();
+    };
+    const end = () => {
+      view.classList.remove('dragging');
+      // Le clic qui suit un glissé ne choisit pas de savoir.
+      setTimeout(() => (this.techDrag = null), 0);
+    };
+    view.onpointerup = end;
+    view.onpointercancel = end;
+    document.querySelector('.techsky-zoom').onclick = (e) => {
+      const b = e.target.closest('[data-zoom]');
+      if (!b) return;
+      if (b.dataset.zoom === 'fit') return this.fitTech();
+      const r = this.techRegion();
+      this.zoomTech(b.dataset.zoom === 'in' ? 1.25 : 0.8, r.x + r.w / 2, r.y + r.h / 2);
+    };
+    window.removeEventListener('resize', techResize);
+    techResize = () => {
+      if (!$('#techModal').classList.contains('hidden')) this.fitTech();
+    };
+    window.addEventListener('resize', techResize);
   }
 
   closeTech() {
@@ -620,64 +747,64 @@ export class Hud {
     return !req || g.hasTech(this.me, req) ? 'available' : 'locked';
   }
 
-  // Arbre radial : ton sceau au centre, une branche par direction, les
-  // rangs de plus en plus loin du centre. La fiche du savoir est à droite.
+  // Arbre des savoirs : une colonne par branche, les rangs de plus en plus
+  // profonds. Un savoir à portée montre ce qu'il débloque (son modèle 3D) ;
+  // les autres restent des cercles noirs. Molette pour zoomer, glisser pour
+  // se déplacer. La fiche du savoir choisi est à droite.
   renderTech() {
     const g = this.game;
-    const W = window.innerWidth;
-    const H = window.innerHeight;
     const ids = Object.keys(TECHS);
-    const narrow = W < 860;
-    const cx = narrow ? W / 2 : (W - 360) / 2;
-    const cy = narrow ? H * 0.4 : H / 2 + 16;
-    const rMax = Math.max(140, Math.min(cx - 70, (narrow ? H * 0.36 : H / 2 - 110)));
-    const RADII = [0, 0.3, 0.52, 0.74, 0.96].map((k) => k * rMax);
-    const angle = (b) => ((-90 + b * 72) * Math.PI) / 180;
+    if (!this.techSel || !TECHS[this.techSel]) this.techSel = ids.find((id) => this.techState(id) === 'available') ?? ids[0];
+    const { COL, ROW, TOP, D, W, H } = TREE;
     const pos = (id) => {
       const t = TECHS[id];
-      return { x: cx + Math.cos(angle(t.branch)) * RADII[t.tier], y: cy + Math.sin(angle(t.branch)) * RADII[t.tier] };
+      return { x: COL * (t.branch + 0.5), y: TOP + (t.tier - 1) * ROW + D / 2 };
     };
-    if (!this.techSel || !TECHS[this.techSel]) this.techSel = ids.find((id) => this.techState(id) === 'available') ?? ids[0];
+    const world = $('#techWorld');
+    world.style.width = `${W}px`;
+    world.style.height = `${H}px`;
 
-    // Liens entre les savoirs et noms des branches.
+    // Liens : du nom de la branche au premier rang, puis de rang en rang.
     const links = ids.map((id) => {
       const t = TECHS[id];
-      const a = t.req ? pos(t.req) : { x: cx, y: cy };
       const b = pos(id);
-      const lit = this.techState(id) === 'owned';
-      const color = lit ? BRANCHES[t.branch].color : 'rgba(231,226,214,0.22)';
-      return `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${color}" stroke-width="1.2"/>`;
-    }).join('');
-    const names = BRANCHES.map((br, i) => {
-      const a = angle(i);
-      const r = rMax + 82;
-      return `<text x="${cx + Math.cos(a) * r}" y="${cy + Math.sin(a) * r + 5}" text-anchor="middle" class="branch-name" fill="${br.color}">${br.name}</text>`;
+      const y1 = t.req ? pos(t.req).y + D / 2 + 46 : TOP - 30;
+      // Appris : trait plein ; à portée : trait pâle ; caché : pointillés.
+      const state = this.techState(id);
+      const lit = state !== 'locked';
+      const color = lit ? BRANCHES[t.branch].color : 'rgba(231,226,214,0.18)';
+      const alpha = state === 'available' ? 0.45 : 1;
+      return `<line x1="${b.x}" y1="${y1}" x2="${b.x}" y2="${b.y - D / 2 - 8}" stroke="${color}" stroke-opacity="${alpha}" stroke-width="${lit ? 1.6 : 1}"${lit ? '' : ' stroke-dasharray="2 6"'}/>`;
     }).join('');
     const sky = $('#techSky');
     sky.setAttribute('viewBox', `0 0 ${W} ${H}`);
-    // Cercles des paliers, au trait, autour du sceau.
-    const rings = RADII.slice(1).map((r) => `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(231,226,214,0.08)" stroke-dasharray="1 6"/>`).join('');
-    sky.innerHTML = `${rings}${links}${names}<circle cx="${cx}" cy="${cy}" r="46" fill="#03090b" stroke="rgba(231,226,214,0.55)"/>`;
+    sky.innerHTML = links;
 
-    const me = g.faction(this.me);
-    $('#techStars').innerHTML = `<div style="position:absolute;left:${cx}px;top:${cy}px;transform:translate(-50%,-50%)">${sigil(me, 60, { line: true })}</div>`
-      + ids.map((id) => {
-        const t = TECHS[id];
-        const p = pos(id);
-        const state = this.techState(id);
-        const color = BRANCHES[t.branch].color;
-        const ink = state === 'owned' ? '#03090b' : state === 'available' ? color : 'rgba(231,226,214,0.38)';
-        return `<button class="node ${state}${id === this.techSel ? ' selected' : ''}" data-tech="${id}" style="left:${p.x}px;top:${p.y}px;--c:${color}" aria-label="${t.name}">
-            <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="${TECH_ICONS[id]}" fill="none" stroke="${ink}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            <span class="price">${g.techCost(this.me, id)}</span>
-          </button><span class="node-label ${state}" style="left:${p.x}px;top:${p.y}px">${t.name}</span>`;
-      }).join('');
+    const heads = BRANCHES.map((br, i) => `<div class="branch-head" style="left:${COL * (i + 0.5)}px;--c:${br.color}">${br.name}</div>`).join('');
+    const nodes = ids.map((id) => {
+      const t = TECHS[id];
+      const p = pos(id);
+      const state = this.techState(id);
+      const sel = id === this.techSel ? ' selected' : '';
+      const at = `left:${p.x}px;top:${p.y}px;--d:${D}px;--c:${BRANCHES[t.branch].color}`;
+      if (state === 'locked') {
+        return `<button class="node locked${sel}" data-tech="${id}" style="${at}" aria-label="${t.name} (caché)"><span>${t.name}</span></button>`;
+      }
+      const img = this.techImage(id);
+      const sub = state === 'owned' ? 'Appris' : `${g.techCost(this.me, id)} ${oil}`;
+      return `<button class="node ${state}${sel}" data-tech="${id}" style="${at}" aria-label="${t.name}">${img ? `<img src="${img}" alt="">` : ''}</button>
+        <span class="node-name ${state}" style="${at}">${t.name}<small>${sub}</small></span>`;
+    }).join('');
+    $('#techStars').innerHTML = heads + nodes;
     $('#techStars').querySelectorAll('[data-tech]').forEach((b) => {
       b.onclick = () => {
+        if (this.techDrag?.moved) return;
         this.techSel = b.dataset.tech;
         this.renderTech();
       };
     });
+    if (!this.techZoom) this.fitTech();
+    const me = g.faction(this.me);
     const owned = ids.filter((id) => g.hasTech(this.me, id)).length;
     $('#techCount').textContent = `${owned} savoirs sur ${ids.length} · ${g.isFree(me) ? '∞' : me.stars} huile disponible`;
 
@@ -687,7 +814,7 @@ export class Hud {
     const color = BRANCHES[t.branch].color;
     const state = this.techState(id);
     const err = state === 'owned' ? null : g.researchError(this.me, id);
-    const can = this.myTurn && !err;
+    const can = state !== 'owned' && this.myTurn && !err;
     const action = state === 'owned' ? 'Déjà appris' : `Apprendre · ${g.techCost(this.me, id)} ${oil}`;
     const unlocks = this.unlocksOf(id).map((u) => `<figure>
         <img src="${portrait(u.subject, THUMB)}" width="${THUMB}" height="${THUMB}" alt="">
@@ -695,7 +822,8 @@ export class Hud {
       </figure>`).join('');
     const card = $('#techCard');
     card.style.setProperty('--c', color);
-    card.innerHTML = `<div class="badge"><svg viewBox="0 0 24 24" width="40" height="40" aria-hidden="true"><path d="${TECH_ICONS[id]}" fill="none" stroke="${color}" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    const hero = state === 'locked' ? null : this.techImage(id);
+    card.innerHTML = `<div class="badge${hero ? '' : ' locked'}">${hero ? `<img src="${hero}" alt="">` : ''}</div>
       <div>
         <h3>${t.name}<small class="meta">${BRANCHES[t.branch].name} · rang ${t.tier}</small></h3>
         <p>${t.desc}${t.lore ? `<em>« ${t.lore} »</em>` : ''}</p>

@@ -152,18 +152,48 @@ export function generateMap({ size = 16, factions = 2, seed = Date.now(), type =
     for (const n of around(cap.x, cap.y)) if (n.feature === 'falaise') n.feature = null;
   }
 
-  // 5. Repaires neutres, espacés des autres villes.
+  // 5. Phares éteints (repaires neutres), espacés des autres villes. Chaque
+  // capitale en a d'abord deux à trois cases, puis on en sème ailleurs, les
+  // plus proches des capitales en premier.
   const villages = [];
   const cities = () => [...capitals, ...villages];
-  const wanted = Math.round((size * size) / 22);
-  const candidates = rng.shuffle(tiles.filter((t) => t.terrain === 'land'));
-  for (const t of candidates) {
-    if (villages.length >= wanted) break;
-    if (Math.min(t.x, t.y, size - 1 - t.x, size - 1 - t.y) < 1) continue;
-    if (cities().every((city) => chebyshev(city, t) >= 3)) {
-      t.feature = null;
-      villages.push({ x: t.x, y: t.y });
+  const wanted = Math.round((size * size) / 18);
+  const land = rng.shuffle(tiles.filter((t) => t.terrain === 'land' && !t.blocked
+    && Math.min(t.x, t.y, size - 1 - t.x, size - 1 - t.y) >= 1));
+  const place = (t) => {
+    if (!cities().every((city) => chebyshev(city, t) >= 3)) return false;
+    t.feature = null;
+    villages.push({ x: t.x, y: t.y });
+    return true;
+  };
+  const edgeOk = (t) => Math.min(t.x, t.y, size - 1 - t.x, size - 1 - t.y) >= 1;
+  for (const cap of capitals) {
+    let near = 0;
+    for (const d of [3, 4]) {
+      for (const t of land) {
+        if (near >= 2) break;
+        if (chebyshev(cap, t) === d && place(t)) near++;
+      }
+      if (near) break;
     }
+    // Pas de terre assez proche (atolls, récifs) : un îlot sort de l'eau
+    // pour porter le phare.
+    if (!near) {
+      const spot = rng.shuffle(tiles.filter((t) => chebyshev(cap, t) === 3 && !t.blocked && edgeOk(t)))
+        .find((t) => cities().every((city) => chebyshev(city, t) >= 3)
+          && !(heart && Math.hypot(t.x - heart.x, t.y - heart.y) <= heart.r + 1.6));
+      if (spot) {
+        spot.terrain = 'land';
+        for (const n of around(spot.x, spot.y)) if (n.terrain === 'deep' && !n.blocked) n.terrain = 'shallow';
+        place(spot);
+      }
+    }
+  }
+  const toCapital = (t) => Math.min(...capitals.map((cap) => chebyshev(cap, t)));
+  const order = land.map((t) => ({ t, d: toCapital(t) + rng.next() * 4 })).sort((a, b) => a.d - b.d);
+  for (const { t } of order) {
+    if (villages.length >= wanted) break;
+    place(t);
   }
 
   // 6. Ressources : basalte, jardins de goémon, épaves sur la terre nue ;
@@ -173,24 +203,25 @@ export function generateMap({ size = 16, factions = 2, seed = Date.now(), type =
     if (isCity(t) || t.blocked) continue;
     const r = rng.next();
     if (t.terrain === 'land' && t.feature === 'falaise') {
-      if (r < 0.3) t.resource = 'mine';
-      else if (r < 0.45) t.resource = 'relique';
+      if (r < 0.4) t.resource = 'mine';
+      else if (r < 0.55) t.resource = 'relique';
     } else if (t.terrain === 'land' && !t.feature) {
-      if (r < 0.16) t.resource = 'basalte';
-      else if (r < 0.27) t.resource = 'ferme';
-      else if (r < 0.35) t.resource = 'epave';
+      if (r < 0.22) t.resource = 'basalte';
+      else if (r < 0.4) t.resource = 'ferme';
+      else if (r < 0.48) t.resource = 'epave';
     } else if (t.terrain === 'shallow') {
-      if (r < 0.12) t.resource = 'nacre';
-      else if (r < 0.22) t.resource = 'banc';
-    } else if (t.terrain === 'deep' && r < 0.04) {
+      if (r < 0.16) t.resource = 'nacre';
+      else if (r < 0.3) t.resource = 'banc';
+    } else if (t.terrain === 'deep' && r < 0.05) {
       t.resource = 'banc';
     }
   }
-  // Chaque capitale démarre avec un basalte, un jardin et quelque chose à pêcher.
+  // Chaque capitale démarre avec deux basaltes, deux jardins et quelque chose
+  // à pêcher ; chaque phare éteint, avec au moins un basalte.
   for (const cap of capitals) {
     const ns = rng.shuffle(around(cap.x, cap.y));
-    for (const kind of ['basalte', 'ferme']) {
-      if (ns.some((n) => n.resource === kind)) continue;
+    for (const kind of ['basalte', 'basalte', 'ferme', 'ferme']) {
+      if (ns.filter((n) => n.resource === kind).length >= 2) continue;
       const spot = ns.find((n) => n.terrain === 'land' && !n.resource && !isCity(n));
       if (spot) {
         spot.feature = null;
@@ -200,6 +231,15 @@ export function generateMap({ size = 16, factions = 2, seed = Date.now(), type =
     if (!ns.some((n) => n.resource === 'nacre' || n.resource === 'banc')) {
       const water = ns.find((n) => n.terrain === 'shallow' && !n.resource);
       if (water) water.resource = 'banc';
+    }
+  }
+  for (const v of villages) {
+    const ns = rng.shuffle(around(v.x, v.y));
+    if (ns.some((n) => n.resource === 'basalte')) continue;
+    const spot = ns.find((n) => n.terrain === 'land' && !n.resource && !isCity(n) && n.feature !== 'falaise');
+    if (spot) {
+      spot.feature = null;
+      spot.resource = 'basalte';
     }
   }
 

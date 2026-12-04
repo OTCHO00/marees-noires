@@ -383,7 +383,7 @@ export class Renderer3D {
       rec.group = this.adopt(M.bake(model));
       if (rec.group.userData.anims.length) this.animated.add(rec.group);
       rec.group.position.set(city.x, 0, city.y);
-      const pips = f ? Array.from({ length: city.level + 1 }, (_, i) => `<i class="${i < city.pop ? 'on' : ''}"></i>`).join('') : '';
+      const pips = f ? Array.from({ length: this.game.growthNeeded(city) }, (_, i) => `<i class="${i < city.pop ? 'on' : ''}"></i>`).join('') : '';
       rec.label.style.setProperty('--c', f ? f.color : '#2C4A44');
       rec.label.innerHTML = city.fanal
         ? `<span class="cname"><span class="nm${f ? '' : ' neutral'}">Fanal</span></span>`
@@ -621,7 +621,7 @@ export class Renderer3D {
     } else if (e.type === 'heal') {
       this.addFloat(e.unit.x, e.unit.y, `+${e.amount}`, '#8fc9a0');
     } else if (e.type === 'harvest') {
-      this.addFloat(e.x, e.y, `+${e.amount} lumière`, '#e7e2d6');
+      this.addFloat(e.x, e.y, `+${e.amount} lumière${e.oil ? ` · +${e.oil} huile` : ''}`, '#e7e2d6');
       this.dirty.tiles = true;
     } else if (e.type === 'build') {
       const label = { port: 'Port bâti', fanal: 'Fanal allumé', route: 'Route', fumoir: `Fumoir +${e.amount}`, fonderie: `Fonderie +${e.amount}` }[e.kind];

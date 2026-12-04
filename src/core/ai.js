@@ -9,8 +9,9 @@ import { UNITS, RESOURCES, BUILDINGS } from './data.js';
 import { applyAction } from './actions.js';
 
 const RESEARCH_ORDER = [
-  'cultures', 'navigation', 'harpons', 'cordees', 'peche', 'liturgie', 'rites', 'guet', 'pillage', 'fanaux',
-  'diplomatie', 'mortiers', 'navires', 'archeologie', 'chant', 'sourdes', 'sacrifice', 'nefs', 'oeil', 'eveil',
+  'cultures', 'navigation', 'harpons', 'fanaux', 'cordees', 'greniers', 'peche', 'liturgie', 'rites',
+  'pillage', 'processions', 'diplomatie', 'mortiers', 'navires', 'archeologie', 'grandphare', 'chant',
+  'sacrifice', 'nefs',
 ];
 
 // Applique une action et renvoie le pas à céder (ou null si elle est refusée).
@@ -60,6 +61,8 @@ export function* aiTurn(game) {
     }
     if ((step = tryAttack(game, u))) {
       yield step;
+      // Harponnage, acharnement : tant qu'elle tue, l'unité frappe encore.
+      while (game.units.includes(u) && !game.result && (step = tryAttack(game, u))) yield step;
       continue;
     }
     if (game.canPromote(u) && u.hp < game.stats(u).maxHp && (step = act(game, { kind: 'promote', unit: u.id }, { unit: u }))) yield step;
@@ -69,6 +72,9 @@ export function* aiTurn(game) {
     }
     if (!game.harvestError(u) && (step = act(game, { kind: 'harvest', unit: u.id }, { unit: u }))) {
       yield step;
+      // Processions : la troupe repart vers la prochaine récolte.
+      const next = !u.moved && chooseDestination(game, u);
+      if (next && (step = act(game, { kind: 'move', unit: u.id, x: next.x, y: next.y }, { unit: u }))) yield step;
       continue;
     }
     if (!game.fanalError(u) && f.stars >= 10 && rng.chance(0.5) && (step = act(game, { kind: 'fanal', unit: u.id }, { unit: u }))) {
@@ -83,7 +89,7 @@ export function* aiTurn(game) {
     }
     const dest = chooseDestination(game, u);
     if (dest && (step = act(game, { kind: 'move', unit: u.id, x: dest.x, y: dest.y }, { unit: u }))) yield step;
-    if (game.units.includes(u) && (step = tryAttack(game, u))) yield step;
+    while (game.units.includes(u) && !game.result && (step = tryAttack(game, u))) yield step;
   }
 
   // 3. Bateaux : monter en rang quand ils sont au port.

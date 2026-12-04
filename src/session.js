@@ -57,9 +57,7 @@ export function showEnd(game, me, extra = {}) {
   const winner = r.winner != null ? game.faction(r.winner) : null;
   $('#endReason').textContent = r.reason === 'conquest'
     ? (won ? 'Tous les autres feux se sont éteints. L’archipel n’obéit plus qu’à toi.' : `${winner.name} règnent seuls sur l’archipel.`)
-    : r.reason === 'awakening'
-      ? (won ? 'Ce qui dormait sous l’archipel s’est éveillé à ton appel. Plus rien ne peut s’opposer à ton culte.' : `${winner.name} ont réveillé le Dormeur. L’archipel leur appartient.`)
-      : r.reason === 'score'
+    : r.reason === 'score'
       ? (won ? 'Après trente marées, ton culte brille plus fort que tous les autres.' : `Après trente marées, ${winner.name} l’emportent.`)
       : 'Ta dernière cité est tombée. La brume a tout recouvert.';
   $('#scoreTable').innerHTML = [...game.factions]

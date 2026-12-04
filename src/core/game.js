@@ -194,7 +194,10 @@ export class Game {
 
   income(fid) {
     const liturgy = this.hasTech(fid, 'liturgie') ? 1 : 0;
-    let sum = this.phares(fid).reduce((s, c) => s + c.level + (c.capital ? 1 + liturgy : 0) + (c.workshop ? 1 : 0), 0);
+    // Grand Phare : les grands phares rapportent davantage.
+    const grand = this.hasTech(fid, 'grandphare') ? RULES.grandPhareIncome : 0;
+    let sum = this.phares(fid).reduce((s, c) => s + c.level + (c.capital ? 1 + liturgy : 0) + (c.workshop ? 1 : 0)
+      + (c.level >= RULES.grandPhareLevel ? grand : 0), 0);
     // Ambassades : chacune rapporte aux deux cultes, deux fois plus en paix.
     for (const c of this.cities) {
       if (c.owner == null) continue;
@@ -207,14 +210,20 @@ export class Game {
     return sum;
   }
 
+  // Points de lumière qu'il faut au phare pour passer au niveau suivant :
+  // 2, 2, 3, 4… Ils viennent des récoltes, pas des combats.
+  growthNeeded(city) {
+    return Math.max(2, city.level);
+  }
+
   // Points de lumière : quand la jauge est pleine, le phare monte de niveau
   // et son culte choisira une récompense (voir chooseReward).
   addPop(city, amount) {
     city = this.phareOf(city);
     if (!city) return;
     city.pop += amount;
-    while (city.pop >= city.level + 1) {
-      city.pop -= city.level + 1;
+    while (city.pop >= this.growthNeeded(city)) {
+      city.pop -= this.growthNeeded(city);
       city.level++;
       if (city.owner != null) city.rewards.push(Math.min(city.level, 5));
       this.emit({ type: 'levelup', city });
@@ -353,6 +362,7 @@ export class Game {
     if (u.moved) return result;
     const s = this.stats(u);
     const amphibious = this.hasSkill(u, 'amphibie');
+    const diagonal = u.vessel ? null : UNITS[u.type]?.diagonal;
     const key = (x, y) => y * this.size + x;
     const nearEnemy = (x, y) => this.around(x, y).some((t) => {
       const o = this.unitAt(t.x, t.y);
@@ -380,6 +390,8 @@ export class Game {
           if (cur.boat) stop = true;
           if (n.feature) stop = true;
           if (!cur.boat && from.terrain === 'land' && paved(from) && paved(n)) step = 0.5;
+          // L'acolyte avance moins loin en diagonale.
+          if (!cur.boat && diagonal && n.x !== cur.x && n.y !== cur.y) step *= diagonal;
           boat = false;
         } else if (!cur.boat) {
           // Un amphibie marche sur les hauts-fonds ; les autres embarquent au port.
@@ -441,18 +453,19 @@ export class Game {
     return 1;
   }
 
-  // Une unité ennemie se voit si sa case est explorée, sauf si son culte
-  // maîtrise les Lanternes sourdes : il faut alors être à son contact.
+  // Une unité ennemie se voit si sa case est explorée, sauf si elle est
+  // invisible (le Voilé) : il faut alors être à son contact.
   unitVisibleTo(fid, u) {
     if (u.owner === fid) return true;
     if (!this.isExplored(fid, u.x, u.y)) return false;
-    if (!this.hasTech(u.owner, 'sourdes') && !this.hasSkill(u, 'invisible')) return true;
+    if (!this.hasSkill(u, 'invisible')) return true;
     return this.unitsOf(fid).some((o) => chebyshev(o, u) <= 1) || this.citiesOf(fid).some((c) => chebyshev(c, u) <= 1);
   }
 
   attackTargets(u) {
     if (u.attacked) return [];
-    const { range } = this.stats(u);
+    // Pendant un harponnage, seuls les ennemis voisins sont à portée.
+    const range = u.chain ? 1 : this.stats(u).range;
     return this.units.filter((o) =>
       this.hostile(u.owner, o.owner) && chebyshev(u, o) <= range && this.unitVisibleTo(u.owner, o));
   }
@@ -507,13 +520,23 @@ export class Game {
       // Acharnement : après une victoire, l'unité peut frapper de nouveau.
       if (this.hasSkill(att, 'acharnement') && this.units.includes(att)) att.attacked = false;
       const t = this.tile(def.x, def.y);
-      const canFollow = !ranged && this.stats(att).range === 1 && (t.terrain === 'land') === !att.vessel;
+      // Harponnage : tuer d'un coup hale le harponneur jusqu'à sa proie ; il
+      // peut alors frapper un ennemi voisin, et recommencer tant qu'il tue.
+      const hauls = this.hasSkill(att, 'harponnage') && this.units.includes(att) && t.terrain === 'land' && !t.blocked;
+      if (hauls) att.chain = true;
+      const canFollow = hauls || (!ranged && this.stats(att).range === 1 && (t.terrain === 'land') === !att.vessel);
       if (canFollow) {
         const from = { x: att.x, y: att.y };
         att.x = def.x;
         att.y = def.y;
         this.reveal(att.owner, att.x, att.y, this.visionRadius(att));
         this.emit({ type: 'move', unit: att, path: [from, { x: att.x, y: att.y }] });
+        if (hauls) {
+          att.moved = true;
+          att.attacked = this.attackTargets({ ...att, attacked: false }).length === 0;
+          if (att.attacked) att.chain = false;
+          this.checkContacts(att.owner);
+        }
       }
     } else if (retaliation > 0) {
       att.hp -= retaliation;
@@ -531,12 +554,11 @@ export class Game {
       by.kills = (by.kills ?? 0) + 1; // trois victoires : l'unité peut passer vétéran
     }
     this.emit({ type: 'death', unit: u });
-    // Abattre un tentacule rapporte de l'huile et des points au phare le plus proche.
+    // Abattre un tentacule rapporte de l'huile (les phares, eux, ne grandissent
+    // que des récoltes).
     if (u.owner === KRAKEN.id && by && by.owner !== KRAKEN.id) {
       const { reward } = RULES.kraken;
       this.faction(by.owner).stars += reward;
-      const near = this.phares(by.owner).sort((a, b) => chebyshev(a, by) - chebyshev(b, by))[0];
-      if (near) this.addPop(near, reward);
       this.emit({ type: 'krakenReward', unit: by, amount: reward });
     }
   }
@@ -579,7 +601,7 @@ export class Game {
     let tech = null;
     if (reward === 'savoir') {
       tech = Object.keys(TECHS)
-        .filter((id) => !f.techs.has(id) && (!TECHS[id].req || f.techs.has(TECHS[id].req)) && id !== 'eveil')
+        .filter((id) => !f.techs.has(id) && (!TECHS[id].req || f.techs.has(TECHS[id].req)))
         .sort((a, b) => TECHS[a].tier - TECHS[b].tier || a.localeCompare(b))[0] ?? null;
       if (!tech) reward = 'huile';
     }
@@ -707,18 +729,7 @@ export class Game {
   }
 
   // Effets immédiats de certains savoirs.
-  applyTech(f, tech) {
-    if (tech === 'oeil') {
-      this.tiles.forEach((_, i) => f.explored.add(i));
-      this.checkContacts(f.id);
-    } else if (tech === 'fanaux') {
-      for (const c of this.citiesOf(f.id)) this.reveal(f.id, c.x, c.y, 3);
-      this.checkContacts(f.id);
-    } else if (tech === 'eveil') {
-      this.result = { winner: f.id, reason: 'awakening' };
-      this.emit({ type: 'gameover', result: this.result });
-    }
-  }
+  applyTech(f, tech) {}
 
   canSacrifice(u) {
     return this.hasTech(u.owner, 'sacrifice') && !u.moved && !u.attacked;
@@ -759,9 +770,13 @@ export class Game {
     const city = this.phareOf(this.city(t.region));
     if (res.regrow) t.regrowAt = this.turn + res.regrow;
     else t.resource = null;
-    u.moved = true;
+    // Processions : la troupe peut encore marcher après la récolte.
+    u.moved = !this.hasTech(u.owner, 'processions');
     u.attacked = true;
-    this.emit({ type: 'harvest', x: t.x, y: t.y, city, amount: res.pop, unit: u });
+    // Greniers : chaque récolte rapporte aussi de l'huile.
+    const oil = this.hasTech(u.owner, 'greniers') ? 1 : 0;
+    this.faction(u.owner).stars += oil;
+    this.emit({ type: 'harvest', x: t.x, y: t.y, city, amount: res.pop, oil, unit: u });
     if (city) this.addPop(city, res.pop);
     return true;
   }
@@ -992,11 +1007,11 @@ export class Game {
 
   beginTurn(f, { income = true } = {}) {
     if (income) f.stars += this.income(f.id);
-    if (this.hasTech(f.id, 'fanaux')) for (const c of this.citiesOf(f.id)) this.reveal(f.id, c.x, c.y, 3);
     for (const u of this.unitsOf(f.id)) {
       u.moved = false;
       u.attacked = false;
       u.escaped = false;
+      u.chain = false;
       this.reveal(f.id, u.x, u.y, this.visionRadius(u));
     }
     this.checkContacts(f.id);

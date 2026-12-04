@@ -10,7 +10,7 @@ const $ = (sel) => document.querySelector(sel);
 const THUMB = 56;
 // Arbre des savoirs : colonnes, rangs, diamètre des cercles, taille du monde.
 const TREE = { COL: 172, ROW: 178, TOP: 64, D: 112 };
-TREE.W = TREE.COL * 5;
+TREE.W = TREE.COL * BRANCHES.length;
 TREE.H = TREE.TOP + 3 * TREE.ROW + TREE.D + 56;
 const NODE_PX = 160;
 let techResize = null;
@@ -445,14 +445,14 @@ export class Hud {
         ${home ? `<p class="note">Ses récoltes éclairent ${home.name}.</p>` : ''}
         ${recruits}`;
     }
-    const pops = Array.from({ length: city.level + 1 }, (_, i) => `<span class="${i < city.pop ? 'on' : ''}"></span>`).join('');
+    const pops = Array.from({ length: g.growthNeeded(city) }, (_, i) => `<span class="${i < city.pop ? 'on' : ''}"></span>`).join('');
     return `
       <div class="vitrine"></div>
       <h2>${city.name}${city.capital ? '<small>Capitale</small>' : ''}</h2>
       ${this.ownerLine(city.owner)}
       <p>Niveau <b>${city.level}</b> · produit <b>${city.level + (city.capital ? 1 : 0)}</b> ${oil} par tour</p>
       <div class="pop">${pops}</div>
-      <p class="note">Lumière : ${city.pop} / ${city.level + 1}. Chaque récolte du territoire et chaque culte croisé l’éclairent davantage.</p>
+      <p class="note">Lumière : ${city.pop} / ${g.growthNeeded(city)}. Chaque récolte du territoire et chaque culte croisé l’éclairent davantage.</p>
       ${extras.length ? `<div class="chips">${extras.map((x) => `<span class="chip">${x}</span>`).join('')}</div>` : ''}
       ${this.rewardHtml(city)}
       ${embassy}
@@ -644,12 +644,12 @@ export class Hud {
     const city = (level, o = {}) => ({ kind: 'city', level, capital: true, color: f.color, light: f.light, seed: 5, skin: this.me, ...o });
     return {
       chant: this.unitSubject('gardien'),
-      sourdes: { kind: 'fanal', color: f.color, light: '#1a2321', seed: 21, skin: this.me },
-      oeil: city(4),
+      greniers: { kind: 'tile', tile: { terrain: 'land', feature: null, resource: 'ferme', sink: 0, city: null }, seed: 21 },
+      processions: this.unitSubject('acolyte'),
+      grandphare: city(5),
       liturgie: city(1),
       diplomatie: city(2, { capital: false, seed: 9 }),
       sacrifice: this.unitSubject('acolyte'),
-      eveil: { kind: 'unit', type: 'tentacule', color: '#3d5a55', seed: 4 },
     }[id];
   }
 
@@ -908,7 +908,7 @@ export class Hud {
       if (mine) this.toast(`Le Kraken frappe : ${mine} de tes fidèles ${mine > 1 ? 'sont touchés' : 'est touché'}.`, '#e58c7a');
       else if (e.zone.tiles.some((t) => seen(t.x, t.y))) this.toast('Le Kraken surgit de la baie.', '#9fc3c9');
     } else if (e.type === 'krakenReward' && e.unit.owner === this.me) {
-      this.toast(`Tentacule abattu : +${e.amount} huile et +${e.amount} points de lumière.`, '#8fc9a0');
+      this.toast(`Tentacule abattu : +${e.amount} huile.`, '#8fc9a0');
     } else if (e.type === 'death' && e.unit.owner === this.me) {
       if (this.sel?.unit === e.unit) this.select(null);
     }

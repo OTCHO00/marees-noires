@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { Game } from '../src/core/game.js';
 import { generateMap } from '../src/core/map.js';
 import { aiTurn } from '../src/core/ai.js';
+import { TECHS, BRANCHES } from '../src/core/data.js';
 import { applyAction } from '../src/core/actions.js';
 
 const players = [{ faction: 0, human: true }, { faction: 1 }, { faction: 2 }];
@@ -23,10 +24,17 @@ test('chaque faction démarre avec une capitale et un acolyte', () => {
   }
 });
 
-test('un acolyte ne se déplace que d’une case', () => {
+test('un acolyte se déplace de deux cases en ligne droite, une en diagonale', () => {
   const g = new Game({ size: 16, players, seed: 3 });
   const u = g.unitsOf(0)[0];
-  for (const step of g.reachable(u).values()) assert.ok(Math.max(Math.abs(step.x - u.x), Math.abs(step.y - u.y)) <= 1);
+  // Deux cases en ligne droite, une seule en diagonale : au plus 2 pas en tout.
+  for (const t of g.around(u.x, u.y, 2)) Object.assign(t, { terrain: 'land', feature: null, blocked: false });
+  for (const o of g.units) if (o !== u && Math.max(Math.abs(o.x - u.x), Math.abs(o.y - u.y)) <= 3) o.x = -9;
+  const reach = [...g.reachable(u).values()];
+  for (const step of reach) assert.ok(Math.abs(step.x - u.x) + Math.abs(step.y - u.y) <= 2, `${step.x},${step.y}`);
+  assert.ok(reach.some((step) => Math.abs(step.x - u.x) === 2 && step.y === u.y));
+  assert.ok(reach.some((step) => Math.abs(step.x - u.x) === 1 && Math.abs(step.y - u.y) === 1));
+  assert.equal(reach.length, 12);
 });
 
 test('le combat inflige des dégâts et la riposte', () => {
@@ -76,6 +84,7 @@ test('un jardin repousse après la récolte', () => {
   const ferme = g.around(cap.x, cap.y).find((t) => t.resource === 'ferme');
   const u = g.unitsOf(f.id)[0];
   standOn(g, u, ferme);
+  f.techs.delete('cultures'); // la Lanterne démarre avec les Cultures
   assert.match(g.harvestError(u), /Cultures/);
   f.techs.add('cultures');
   assert.ok(g.harvest(u));
@@ -125,22 +134,38 @@ test('on prend la mer depuis un port, et le bateau monte deux fois en rang', () 
   assert.ok(g.upgradeError(u));
 });
 
-test('un fanal étend le territoire et accueille un fidèle', () => {
-  const g = new Game({ size: 16, players, seed: 7, sandbox: true });
-  const f = g.current;
-  f.techs.add('fanaux');
-  const cap = g.citiesOf(f.id)[0];
-  const u = g.unitsOf(f.id)[0];
-  // Une terre à deux cases de la capitale, à la lisière du territoire.
-  const spot = g.around(cap.x, cap.y, 2).find((t) => t.terrain === 'land' && t.city == null && !t.feature
-    && Math.max(Math.abs(t.x - cap.x), Math.abs(t.y - cap.y)) === 2 && !g.fanalError({ ...u, x: t.x, y: t.y, moved: false, attacked: false }));
-  assert.ok(spot, 'un emplacement de fanal existe');
-  standOn(g, u, spot);
-  const fanal = g.buildFanal(u);
-  assert.ok(fanal?.fanal);
-  assert.equal(g.capacity(fanal), 1);
-  assert.equal(g.phares(f.id).length, 1, 'un fanal n’est pas un phare');
-  assert.equal(g.income(f.id), 2, 'un fanal ne rapporte pas d’huile');
+test('les phares grandissent par les récoltes, pas par les combats', () => {
+  const g = new Game({ size: 16, players, seed: 7 });
+  const cap = g.citiesOf(0)[0];
+  // Points à réunir pour chaque niveau : 2, 2, 3, 4.
+  const needs = [];
+  for (let level = 1; level <= 4; level++) needs.push(g.growthNeeded({ level }));
+  assert.deepEqual(needs, [2, 2, 3, 4]);
+  // Abattre un tentacule ne donne que de l'huile.
+  g.krakenWarn();
+  g.krakenStrike();
+  const t = g.unitsOf(-1)[0];
+  const pop = cap.pop;
+  g.kill(t, g.unitsOf(0)[0]);
+  assert.equal(cap.pop, pop);
+  assert.equal(cap.level, 1);
+  // Deux récoltes de basalte suffisent pour le niveau 2.
+  g.addPop(cap, 2);
+  assert.equal(cap.level, 2);
+});
+
+test('chaque capitale a un phare éteint à trois ou quatre cases et de quoi récolter', () => {
+  for (const seed of [1, 2, 3, 4, 5]) {
+    for (const type of ['archipel', 'continent', 'atolls', 'recifs', 'cratere']) {
+      const map = generateMap({ size: 16, factions: 3, seed, type });
+      for (const cap of map.capitals) {
+        const near = map.villages.filter((v) => Math.max(Math.abs(v.x - cap.x), Math.abs(v.y - cap.y)) <= 4);
+        assert.ok(near.length >= 1, `${type}/${seed} : un phare éteint près de la capitale`);
+        const around = map.tiles.filter((t) => Math.max(Math.abs(t.x - cap.x), Math.abs(t.y - cap.y)) === 1);
+        assert.ok(around.filter((t) => t.resource === 'basalte' || t.resource === 'ferme').length >= 3, `${type}/${seed} : ressources`);
+      }
+    }
+  }
 });
 
 test('croiser un culte le révèle et offre un point à chaque phare', () => {
@@ -197,8 +222,7 @@ test('abattre un tentacule rapporte de l’huile', () => {
   const u = g.unitsOf(0)[0];
   const stars = g.faction(0).stars;
   g.kill(t, u);
-  // +3 huile, et parfois davantage si le phare monte de niveau avec les points.
-  assert.ok(g.faction(0).stars >= stars + 3);
+  assert.equal(g.faction(0).stars, stars + 3);
   assert.equal(g.faction(0).kills, 1);
 });
 
@@ -214,18 +238,19 @@ test('le bac à sable rend tout gratuit, sans lever la brume', () => {
   assert.equal(me.stars, 9999);
 });
 
-test('les savoirs de la Foi et de la Lumière ont un effet', () => {
+test('la Liturgie augmente l’huile ; la Lumière a laissé place à l’Abondance', () => {
   const g = new Game({ size: 16, players, seed: 12 });
   const f = g.current;
   f.stars = 200;
   const before = g.income(f.id);
   assert.ok(g.research('liturgie'));
   assert.equal(g.income(f.id), before + 1);
-  for (const t of ['fanaux', 'sourdes', 'oeil']) assert.ok(g.research(t), t); // la Lanterne démarre avec le Guet
-  assert.equal(f.explored.size, 16 * 16);
+  for (const t of ['guet', 'sourdes', 'oeil', 'eveil']) assert.equal(TECHS[t], undefined, t);
+  assert.equal(BRANCHES.length, 5);
+  for (const t of Object.values(TECHS)) assert.ok(t.branch < BRANCHES.length);
 });
 
-test('le sacrifice rapporte de l’huile et l’Éveil fait gagner', () => {
+test('le sacrifice rapporte de l’huile', () => {
   const g = new Game({ size: 16, players, seed: 13 });
   const f = g.current;
   f.stars = 500;
@@ -236,8 +261,7 @@ test('le sacrifice rapporte de l’huile et l’Éveil fait gagner', () => {
   const stars = f.stars;
   assert.ok(g.sacrifice(u));
   assert.equal(f.stars, stars + 5);
-  assert.ok(g.research('eveil'));
-  assert.deepEqual(g.result, { winner: f.id, reason: 'awakening' });
+  assert.equal(g.result, null);
 });
 
 test('le cœur du Cratère est infranchissable, mais un anneau d’eau l’entoure', () => {
@@ -353,8 +377,8 @@ test('repli, acharnement, éclaboussure et retranchement', () => {
   g.reveal(0, me.x, me.y, 2);
   g.attack(me, foe);
   assert.equal(me.moved, false);
-  // Acharnement : le harponneur frappe de nouveau après une victoire.
-  me.type = 'harponneur';
+  // Acharnement : l'avatar frappe de nouveau après une victoire.
+  me.type = 'avatar';
   Object.assign(me, { attacked: false, moved: false });
   Object.assign(foe, { hp: 1 });
   if (!g.units.includes(foe)) g.units.push(foe);
@@ -385,7 +409,7 @@ test('repli, acharnement, éclaboussure et retranchement', () => {
 
 test('chaque culte a son savoir de départ, son avantage et son unité', () => {
   const g = new Game({ size: 16, players: [{ faction: 0, human: true }, { faction: 1 }, { faction: 2 }], seed: 5, sandbox: true });
-  assert.ok(g.faction(0).techs.has('guet'));
+  assert.ok(g.faction(0).techs.has('cultures'));
   assert.ok(g.faction(1).techs.has('navigation'));
   assert.ok(g.faction(2).techs.has('liturgie'));
   const cap = g.citiesOf(0)[0];
@@ -456,6 +480,7 @@ test('une route double la vitesse dans le territoire', () => {
   const f = g.current;
   const cap = g.citiesOf(f.id)[0];
   const u = g.unitsOf(f.id)[0];
+  u.type = 'gardien'; // une case par tour
   const a = plainNear(g, cap, { owner: f.id });
   const b = g.around(a.x, a.y).find((n) => n.city == null && n !== a && Math.max(Math.abs(n.x - cap.x), Math.abs(n.y - cap.y)) === 2);
   Object.assign(b, { terrain: 'land', feature: null, owner: f.id, resource: null });
@@ -533,4 +558,90 @@ test('un tentacule regarde la côte et ne frappe que les 3 cases devant lui', ()
   g.units.push(v);
   g.beginTurn(g.faction(1), { income: false });
   assert.equal(v.hp, 10, 'derrière lui, on ne risque rien');
+});
+
+test('harponnage : tuer d’un coup hale le harponneur et lui permet d’enchaîner', () => {
+  const g = new Game({ size: 16, players, seed: 5 });
+  const me = g.unitsOf(0)[0];
+  me.type = 'harponneur';
+  // Une bande de terre nue : harponneur, case vide, proie, voisin, ennemi lointain.
+  const y = 8;
+  const row = [3, 4, 5, 6, 7, 8, 9].map((x) => g.tile(x, y));
+  for (const t of row) Object.assign(t, { terrain: 'land', feature: null, city: null, blocked: false, ruin: false });
+  g.units = g.units.filter((u) => u === me);
+  standOn(g, me, row[0]);
+  const foe = (x, hp) => {
+    const u = { id: 500 + x, type: 'acolyte', owner: 1, x, y, hp, vessel: null };
+    g.units.push(u);
+    return u;
+  };
+  const prey = foe(5, 1);
+  const next = foe(6, 1);
+  const far = foe(8, 10);
+  g.reveal(0, 5, y, 4);
+  assert.ok(g.attackTargets(me).includes(prey));
+  g.attack(me, prey);
+  assert.equal(g.units.includes(prey), false);
+  assert.deepEqual([me.x, me.y], [5, y], 'il prend la place de sa proie');
+  assert.equal(me.attacked, false, 'un ennemi voisin : il peut enchaîner');
+  assert.deepEqual(g.attackTargets(me), [next], 'seulement à une case');
+  g.attack(me, next);
+  assert.deepEqual([me.x, me.y], [6, y]);
+  assert.equal(me.attacked, true, 'plus d’ennemi voisin : la chaîne s’arrête');
+  assert.ok(g.units.includes(far));
+  // S'il ne tue pas, il reste où il est.
+  g.beginTurn(g.current, { income: false });
+  far.x = 8;
+  g.attack(me, far);
+  assert.deepEqual([me.x, me.y], [6, y]);
+  assert.equal(me.attacked, true);
+});
+
+test('un fanal étend le territoire et accueille un fidèle', () => {
+  const g = new Game({ size: 16, players, seed: 7, sandbox: true });
+  const f = g.current;
+  const cap = g.citiesOf(f.id)[0];
+  const u = g.unitsOf(f.id)[0];
+  f.techs.add('fanaux');
+  const spot = g.around(cap.x, cap.y, 2).find((t) => Math.max(Math.abs(t.x - cap.x), Math.abs(t.y - cap.y)) === 2
+    && !g.fanalError({ ...u, x: t.x, y: t.y, moved: false, attacked: false }));
+  assert.ok(spot, 'un emplacement de fanal existe');
+  standOn(g, u, spot);
+  f.techs.delete('fanaux');
+  assert.match(g.fanalError(u), /Fanaux/);
+  f.techs.add('fanaux');
+  const fanal = applyAction(g, { kind: 'fanal', unit: u.id }) && g.cityAt(spot.x, spot.y);
+  assert.ok(fanal?.fanal);
+  assert.equal(g.capacity(fanal), 1);
+  assert.equal(g.phares(f.id).length, 1, 'un fanal n’est pas un phare');
+});
+
+test('Greniers, Processions et Grand Phare', () => {
+  const g = new Game({ size: 16, players, seed: 11 });
+  const f = g.current;
+  const cap = g.citiesOf(f.id)[0];
+  const basalte = g.around(cap.x, cap.y).find((t) => t.resource === 'basalte');
+  const u = g.unitsOf(f.id)[0];
+  // Sans les savoirs : ni huile, ni marche après la récolte.
+  standOn(g, u, basalte);
+  let stars = f.stars;
+  assert.ok(g.harvest(u));
+  assert.equal(f.stars, stars);
+  assert.equal(u.moved, true);
+  // Greniers (+1 huile) et Processions (la troupe peut repartir).
+  for (const t of ['fanaux', 'greniers', 'processions', 'grandphare']) f.techs.add(t);
+  const other = g.around(cap.x, cap.y).find((t) => t.resource === 'basalte' && t !== basalte)
+    ?? Object.assign(plainNear(g, cap, { owner: f.id }), { resource: 'basalte', region: cap.id });
+  standOn(g, u, other);
+  stars = f.stars;
+  assert.ok(g.harvest(u));
+  assert.equal(f.stars, stars + 1);
+  assert.equal(u.moved, false);
+  assert.ok(g.reachable(u).size > 0);
+  assert.ok(g.harvestError(u), 'une seule récolte par tour');
+  // Grand Phare : +2 huile par phare de niveau 5 ou plus.
+  cap.level = 4;
+  const before = g.income(f.id);
+  cap.level = 5;
+  assert.equal(g.income(f.id), before + 1 + 2);
 });

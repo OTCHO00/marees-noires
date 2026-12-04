@@ -10,7 +10,7 @@ import { sigil } from './ui/sigil.js';
 import { mountGame, mapTitle, showEnd } from './session.js';
 import { initOnline } from './net/online.js';
 import { createMenuScene } from './three/menuScene.js';
-import { buildArena, ARENA_HINT } from './arena.js';
+import { buildArena, ARENA_HINT, HARPOON_HINT } from './arena.js';
 
 const $ = (sel) => document.querySelector(sel);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -81,6 +81,7 @@ const params = new URLSearchParams(location.search);
 const WATER = params.get('eau') ?? undefined;
 // Arène de test des attaques (?arene) : la partie démarre aussitôt.
 const ARENA = params.has('arene');
+const ARENA_VARIANT = params.get('arene') ?? '';
 // Type de carte imposé (?carte=atolls) ; sinon tiré au hasard à chaque partie.
 const MAP_TYPE = params.get('carte') ?? undefined;
 const pickMap = () => {
@@ -169,9 +170,9 @@ function startGame() {
   const players = [{ faction: setup.faction, human: true }, ...others.map((f) => ({ faction: f.id }))];
   const game = new Game({ size: setup.size, players, sandbox: $('#sandbox').checked, reveal: $('#reveal').checked, mapType: pickMap() });
   const me = setup.faction;
-  const focus = ARENA ? buildArena(game, me) : null;
+  const focus = ARENA ? buildArena(game, me, ARENA_VARIANT) : null;
   const { renderer, hud } = mountGame(game, { me, water: WATER, focus });
-  hud.toast(focus ? ARENA_HINT : mapTitle(game));
+  hud.toast(focus ? (ARENA_VARIANT === 'harpon' ? HARPOON_HINT : ARENA_HINT) : mapTitle(game));
 
   game.on((e) => {
     if (e.type === 'gameover') setTimeout(() => showEnd(game, me), 900);

@@ -591,7 +591,7 @@ test('harponnage : tuer d’un coup hale le harponneur et lui permet d’enchaî
   assert.ok(g.units.includes(far));
   // S'il ne tue pas, il reste où il est.
   g.beginTurn(g.current, { income: false });
-  far.x = 8;
+  Object.assign(far, { x: 8, type: 'gardien', hp: 15 });
   g.attack(me, far);
   assert.deepEqual([me.x, me.y], [6, y]);
   assert.equal(me.attacked, true);
@@ -644,4 +644,33 @@ test('Greniers, Processions et Grand Phare', () => {
   const before = g.income(f.id);
   cap.level = 5;
   assert.equal(g.income(f.id), before + 1 + 2);
+});
+
+test('dégâts fixes : harponneur 10, mortier 11 et la moitié aux voisins', () => {
+  const g = new Game({ size: 16, players, seed: 5 });
+  const me = g.unitsOf(0)[0];
+  const y = 8;
+  for (const x of [3, 4, 5, 6, 7]) Object.assign(g.tile(x, y), { terrain: 'land', feature: null, city: null, blocked: false, ruin: false });
+  g.units = g.units.filter((u) => u === me);
+  const foe = (x, type, hp) => {
+    const u = { id: 700 + x, type, owner: 1, x, y, hp, vessel: null };
+    g.units.push(u);
+    return u;
+  };
+  // Le harponneur fait 10, même à un Gardien (15 PV, défense 3).
+  me.type = 'harponneur';
+  standOn(g, me, g.tile(3, y));
+  const guard = foe(5, 'gardien', 15);
+  g.reveal(0, 4, y, 3);
+  assert.equal(g.previewCombat(me, guard).damage, 10);
+  g.attack(me, guard);
+  assert.equal(guard.hp, 5);
+  // Le mortier fait 11, et 5 au voisin de sa cible.
+  me.type = 'mortier';
+  standOn(g, me, g.tile(3, y));
+  Object.assign(guard, { hp: 15 });
+  const near = foe(6, 'gardien', 15);
+  g.attack(me, guard);
+  assert.equal(guard.hp, 4);
+  assert.equal(near.hp, 10);
 });

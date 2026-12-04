@@ -26,6 +26,8 @@ export const FACTIONS = [
 // pseudo-culte, qui ne joue jamais de tour.
 export const KRAKEN = { id: -1, name: 'Le Kraken', short: 'Kraken', color: '#6f9f98', light: '#9fc3c9', sigil: 'eye' };
 
+// `damage` : dégâts fixes, quels que soient la défense et les PV (sinon la
+// formule de combat s'applique).
 export const UNITS = {
   acolyte: {
     // `diagonal` : coût d'un pas en diagonale (2 cases en ligne droite, 1 seule en diagonale).
@@ -37,7 +39,7 @@ export const UNITS = {
     desc: 'Rapide, longue-vue et lanterne au bout d’une perche. Idéal pour percer la brume.',
   },
   harponneur: {
-    name: 'Harponneur', hp: 10, atk: 2, def: 1, move: 1, range: 2, cost: 3, tech: 'harpons', skills: ['harponnage'],
+    name: 'Harponneur', hp: 10, atk: 2, damage: 10, def: 1, move: 1, range: 2, cost: 3, tech: 'harpons', skills: ['harponnage'],
     desc: 'Lance son harpon à deux cases, puis se hale jusqu’à sa proie.',
   },
   gardien: {
@@ -45,7 +47,7 @@ export const UNITS = {
     desc: 'Une chose venue des profondeurs, liée au culte par un pacte.',
   },
   mortier: {
-    name: 'Mortier rituel', hp: 10, atk: 4, def: 0, move: 1, range: 3, cost: 8, tech: 'mortiers', skills: ['eclaboussure'],
+    name: 'Mortier rituel', hp: 10, atk: 4, damage: 11, def: 0, move: 1, range: 3, cost: 8, tech: 'mortiers', skills: ['eclaboussure'],
     desc: 'Un mortier de fer gravé de runes. Dévastateur mais fragile.',
   },
   // Unités propres à un culte (`cult`).

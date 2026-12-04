@@ -304,7 +304,7 @@ export class Game {
       const tide = this.faction(u.owner)?.trait === 'maree' ? 1 : 0; // le Récif navigue plus vite
       return { name: v.name, atk: v.atk, def: v.def, move: v.move + tide, range: v.range, maxHp, deep: v.deep };
     }
-    return { name: base.name, atk: base.atk, def: base.def, move: base.move, range: base.range, maxHp, deep: false };
+    return { name: base.name, atk: base.atk, damage: base.damage ?? null, def: base.def, move: base.move, range: base.range, maxHp, deep: false };
   }
 
   // Compétences d'une unité à terre (en bateau, elle n'en a plus).
@@ -481,7 +481,8 @@ export class Game {
     const aForce = atk * (att.hp / as.maxHp);
     const dForce = ds.def * (def.hp / ds.maxHp) * this.defenseBonus(def);
     const total = aForce + dForce || 1;
-    const damage = Math.round((aForce / total) * atk * RULES.combatScale);
+    // Harponneur, mortier : leurs dégâts sont fixes.
+    const damage = as.damage != null ? as.damage + (chant ? 1 : 0) : Math.round((aForce / total) * atk * RULES.combatScale);
     let retaliation = 0;
     if (def.hp - damage > 0 && chebyshev(att, def) <= ds.range) {
       retaliation = Math.round((dForce / total) * ds.def * RULES.combatScale);
@@ -506,7 +507,7 @@ export class Game {
     this.emit({ type: 'attack', attacker: att, defender: def, damage, ranged });
     // Éclaboussure : les ennemis voisins de la cible prennent la moitié des dégâts.
     if (this.hasSkill(att, 'eclaboussure')) {
-      const splash = Math.max(1, Math.round(damage / 2));
+      const splash = Math.max(1, Math.floor(damage / 2));
       for (const t of this.around(def.x, def.y)) {
         const o = this.unitAt(t.x, t.y);
         if (!o || o === att || !this.hostile(att.owner, o.owner)) continue;

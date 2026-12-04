@@ -365,7 +365,7 @@ export class Hud {
       <div class="hpbar"><div style="width:${(u.hp / s.maxHp) * 100}%"></div></div>
       <div class="stats">
         <div><b>${u.hp}</b>PV</div>
-        <div><b>${s.atk}</b>Attaque</div>
+        ${s.damage != null ? `<div><b>${s.damage}</b>Dégâts</div>` : `<div><b>${s.atk}</b>Attaque</div>`}
         <div><b>${s.def}</b>Défense</div>
         <div><b>${s.move}·${s.range}</b>Mvt·Portée</div>
       </div>
@@ -414,7 +414,7 @@ export class Hud {
           <img class="thumb" src="${portrait(this.unitSubject(type), THUMB)}" width="${THUMB}" height="${THUMB}" alt="">
           <span class="body">
             <span class="name">${def.name}</span>
-            <span class="mini">${locked ? `Nécessite ${TECHS[def.tech].name}` : `Att ${def.atk} · Déf ${def.def} · Mvt ${def.move} · Portée ${def.range}`}</span>
+            <span class="mini">${locked ? `Nécessite ${TECHS[def.tech].name}` : `${def.damage != null ? `Dégâts ${def.damage}` : `Att ${def.atk}`} · Déf ${def.def} · Mvt ${def.move} · Portée ${def.range}`}</span>
           </span>
           <span class="cost">${def.cost}${oil}</span>
         </button>`;
